@@ -14,7 +14,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -47,8 +46,13 @@ public class OrderTimeoutJob {
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 20_000)
-    @Transactional
     public void closeExpired() {
+        // 注意：这里特意【不加】@Transactional。
+        // 批量任务若整批共用一个事务，任意一单抛异常都会把事务标记为 rollback-only，
+        // 即便循环内 try/catch 住，提交时仍会整批回滚 —— 已实测：
+        // 3 条订单中 1 条被约束拦住，最终 3 条全部停留在「待支付」。
+        // 让每单走自己的事务（OrderService/PayService 的方法各自 @Transactional），
+        // 坏单只影响自己，其余照常关闭、失败的下轮再扫。
         closeUnpaid();
         cancelAcceptTimeout();
     }
@@ -60,14 +64,19 @@ public class OrderTimeoutJob {
                 .lt(Order::getPayExpireAt, LocalDateTime.now())
                 .last("limit 50"));
         for (Order order : list) {
-            orderService.restoreStock(order.getId());
-            orderService.updateStatus(order, OrderStatus.CANCELED, "超时未支付，自动关闭", 4, null);
-            paymentMapper.update(null, Wrappers.<Payment>lambdaUpdate()
-                    .eq(Payment::getOrderId, order.getId())
-                    .eq(Payment::getStatus, 0)
-                    .set(Payment::getStatus, 3)
-                    .set(Payment::getUpdatedAt, LocalDateTime.now()));
-            log.info("订单 {} 超时关闭", order.getOrderNo());
+            // 逐单 try/catch：任何一单失败都不能影响同批次其余订单。
+            try {
+                orderService.restoreStock(order.getId());
+                orderService.updateStatus(order, OrderStatus.CANCELED, "超时未支付，自动关闭", 4, null);
+                paymentMapper.update(null, Wrappers.<Payment>lambdaUpdate()
+                        .eq(Payment::getOrderId, order.getId())
+                        .eq(Payment::getStatus, 0)
+                        .set(Payment::getStatus, 3)
+                        .set(Payment::getUpdatedAt, LocalDateTime.now()));
+                log.info("订单 {} 超时关闭", order.getOrderNo());
+            } catch (Exception e) {
+                log.warn("订单 {} 超时关闭失败，留待下次扫描：{}", order.getId(), e.getMessage());
+            }
         }
     }
 

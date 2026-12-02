@@ -176,7 +176,16 @@ public class CouponService {
         uc.setUserId(userId);
         uc.setStatus(0);
         uc.setGotAt(now);
-        userCouponMapper.insert(uc);
+        try {
+            userCouponMapper.insert(uc);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 上面的 selectCount 是 check-then-act，并发下多个请求会同时通过；
+            // 真正的幂等由 user_coupon 的 uk_coupon_user 唯一索引保证。
+            // 这里把库存加回去（本次扣减要作废），再按「已领过」回应，
+            // 避免同一用户并发领到多张券（曾实测 12 并发领到 9~11 张）。
+            jdbc.update("UPDATE coupon SET remain = remain + 1 WHERE id = ? AND remain >= 0", couponId);
+            throw new BizException(ErrorCode.PARAM, "这张券你已经领过了");
+        }
         try {
             notifyService.notifyCoupon(userId, c.getName(),
                     c.getEndAt() == null ? "" : c.getEndAt().format(TS));

@@ -83,6 +83,29 @@ public class GlobalExceptionHandler {
         return Result.fail(ErrorCode.PARAM, "请选择要上传的图片（缺少 file 字段）");
     }
 
+    /**
+     * 缺少必填的 query 参数（如 GET /api/auth/oauth-url 不传 redirect）。
+     * 这是调用方问题，应回 1001 并指出缺哪个参数，不能落到兜底 500
+     * （此前未捕获，任何缺必填参数的接口都会返回「服务开小差了」）。
+     */
+    @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
+    public Result<Void> handleMissingParam(
+            org.springframework.web.bind.MissingServletRequestParameterException e) {
+        log.warn("缺少请求参数：{}", e.getParameterName());
+        return Result.fail(ErrorCode.PARAM, "缺少参数：" + e.getParameterName());
+    }
+
+    /**
+     * 请求方法不对（如把 POST 接口用 GET 调）。
+     * 返回 405 语义的提示，而不是兜底 500，便于前端定位。
+     */
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public Result<Void> handleMethodNotAllowed(
+            org.springframework.web.HttpRequestMethodNotSupportedException e) {
+        log.warn("请求方法不支持：{}", e.getMessage());
+        return Result.fail(405, "请求方法不支持：" + e.getMethod());
+    }
+
     @ExceptionHandler(Exception.class)
     public Result<Void> handleOther(Exception e) {
         log.error("未处理异常", e);

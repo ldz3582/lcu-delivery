@@ -428,7 +428,8 @@ CREATE TABLE IF NOT EXISTS `user_coupon` (
   `got_at`        DATETIME NOT NULL,
   `used_at`       DATETIME DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_user_status` (`user_id`,`status`)
+  KEY `idx_user_status` (`user_id`,`status`),
+  UNIQUE KEY `uk_coupon_user` (`coupon_id`,`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户券';
 
 -- ---------- 10. 评价与售后 ----------

@@ -90,8 +90,12 @@ services:
       APP_CRYPTO_KEY: ${APP_CRYPTO_KEY}
       # 首次启动（admin_user 表为空）时创建的 admin 密码；不设会随机生成并只打在日志里
       ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD}
-      APP_MOCK_LOGIN: ${APP_MOCK_LOGIN:-true}
-      APP_MOCK_PAY: ${APP_MOCK_PAY:-true}
+      # 安全默认值必须是 false：若 .env 漏配这一项，宁可登录/支付不可用，
+      # 也不能默认以 mock 模式上线（mock-login 允许任意 openid 伪造身份，
+      # mock-pay 允许不付款把订单标记为已支付）。
+      # 演示环境需要打开时，在 .env 里显式写 APP_MOCK_LOGIN=true。
+      APP_MOCK_LOGIN: ${APP_MOCK_LOGIN:-false}
+      APP_MOCK_PAY: ${APP_MOCK_PAY:-false}
       APP_FENCE_ENFORCE: ${APP_FENCE_ENFORCE:-true}
       APP_UPLOAD_DIR: /app/uploads
       # 留空则由请求 Host 自动拼图片地址；有域名后填 https://你的域名

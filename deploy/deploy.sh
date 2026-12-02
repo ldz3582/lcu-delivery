@@ -42,7 +42,18 @@ JAR="$ROOT/server/target/delivery-0.1.0.jar"
 say "2/6 构建管理后台（Vite）"
 ( cd "$ROOT/apps/admin-web" && npm run build >/tmp/lcu-admin-build.log 2>&1 ) || {
   tail -30 /tmp/lcu-admin-build.log; exit 1; }
-echo "  dist $(du -sh "$ROOT/apps/admin-web/dist" | cut -f1)"
+echo "  admin dist $(du -sh "$ROOT/apps/admin-web/dist" | cut -f1)"
+
+# H5（小程序同源代码的浏览器版）：Nginx 挂在 /h5/ 子路径，
+# 必须用生产模式构建，vite.config.ts 会据此把资源前缀写成 /h5/。
+# 之前这里漏掉了 H5 的构建与拷贝，导致线上 /h5/ 是空目录。
+say "2b/6 构建 H5（uni-app）"
+if [ -d "$ROOT/apps/lcu-mobile" ]; then
+  ( cd "$ROOT/apps/lcu-mobile" && npm run build:h5 >/tmp/lcu-h5-build.log 2>&1 ) || {
+    echo "  !! H5 构建失败（不阻塞主站，但 /h5/ 将不可用）"; tail -20 /tmp/lcu-h5-build.log; }
+  H5_DIST="$ROOT/apps/lcu-mobile/dist/build/h5"
+  [ -d "$H5_DIST" ] && echo "  h5 dist $(du -sh "$H5_DIST" | cut -f1)"
+fi
 
 say "3/6 组装部署包"
 rm -rf "$STAGE"
@@ -52,6 +63,13 @@ cp "$ROOT/deploy/bootstrap-server.sh" "$ROOT/deploy/gen-env.sh" "$STAGE/"
 cp "$ROOT/deploy/nginx/default.conf" "$STAGE/nginx/"
 cp "$JAR" "$STAGE/delivery.jar"
 cp -R "$ROOT/apps/admin-web/dist/." "$STAGE/admin/"
+# H5 产物拷进 h5/（compose 把它挂到 /usr/share/nginx/h5）
+if [ -d "$H5_DIST" ]; then
+  cp -R "$H5_DIST/." "$STAGE/h5/"
+  echo "  H5 已打包：$(find "$STAGE/h5" -type f | wc -l | tr -d ' ') 个文件"
+else
+  echo "  !! 未找到 H5 产物，/h5/ 将为空"
+fi
 # 初始化顺序很关键：schema → 迁移（建 banner 等新表）→ seed → demo
 # 实测：若 seed/demo 先于迁移执行，demo.sql 会因 banner 表不存在而中断
 cp "$ROOT/ops/sql/schema.sql" "$STAGE/init/10-schema.sql"
@@ -95,8 +113,13 @@ done
 
 echo
 echo "══════════ 部署完成 ══════════"
-echo "  管理后台   http://$IP/          admin / Admin@123456"
+echo "  管理后台   http://$IP/"
 echo "  接口       http://$IP/api/shops"
+echo "  H5 预览    http://$IP/h5/"
 echo "  健康检查   http://$IP/health"
 echo "  日志       ssh $SERVER 'cd $APP_DIR && docker compose logs -f api'"
 echo "  重启       ssh $SERVER 'cd $APP_DIR && docker compose restart api'"
+echo
+echo "  管理员账号 admin，密码取自服务器 $APP_DIR/.env 的 ADMIN_INIT_PASSWORD："
+echo "    ssh $SERVER 'grep ADMIN_INIT_PASSWORD $APP_DIR/.env'"
+echo "  （gen-env.sh 首次部署时随机生成，不是固定密码；仅 admin_user 表为空时生效）"

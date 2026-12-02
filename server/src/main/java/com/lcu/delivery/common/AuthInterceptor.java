@@ -23,12 +23,27 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final Set<String> AUDITOR_KEYS = Set.of("shops", "riders", "users", "announcement", "products");
     private static final Set<String> CS_KEYS = Set.of("orders", "after-sales", "incidents", "reviews", "users",
             "announcements", "feedbacks", "announcement");
-    /** 所有后台角色都要能进的公共能力：登录后落地的概览页 + 自己的账号信息 */
-    private static final Set<String> COMMON_KEYS = Set.of("overview", "me");
+    /** 所有后台角色都要能进的公共能力：登录后落地的概览页 + 自己的账号信息。
+     *  用精确路径集合，避免模糊匹配把 finance/overview 之类误放行。 */
+    private static final Set<String> COMMON_EXACT = Set.of("overview", "me");
 
     public AuthInterceptor(JwtService jwtService, JdbcTemplate jdbc) {
         this.jwtService = jwtService;
         this.jdbc = jdbc;
+    }
+
+    /** 免登录即可访问、但「有 token 时应识别用户」的路径。
+     *  典型：店铺详情要标记本店券「已领」，未登录也要能看，登录了就得带 userId。 */
+    private static final Set<String> OPTIONAL_AUTH_PREFIXES = Set.of("/api/shops");
+
+    private boolean isOptionalAuthPath(String path) {
+        for (String prefix : OPTIONAL_AUTH_PREFIXES) {
+            // 精确等于 /api/shops，或以 /api/shops/ 开头（不能误伤 /api/shopsXxx）
+            if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -36,14 +51,29 @@ public class AuthInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
+        String path = request.getRequestURI();
+
+        // 公开但可选登录的接口：解析 token（若有）以便识别用户，但不强制登录。
+        // 背景：/api/shops/** 曾放在 excludePathPatterns 里，拦截器根本不执行，
+        // UserContext 恒为空 → 店铺券 claimed 永远 false → 领过的券重新进店又显示可领（已实测复现）。
+        if (isOptionalAuthPath(path)) {
+            String tk = bearer(request);
+            if (tk != null) {
+                try {
+                    UserContext.set(jwtService.parse(tk));
+                } catch (Exception ignore) {
+                    // token 过期/非法就当游客，不挡访问
+                }
+            }
+            return true;
+        }
+
         String token = bearer(request);
         if (token == null) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "请先登录");
         }
         AuthUser user = jwtService.parse(token);
         UserContext.set(user);
-
-        String path = request.getRequestURI();
         if (path.startsWith("/api/admin/") && !user.is("ADMIN")) {
             throw new BizException(ErrorCode.FORBIDDEN, "需要管理员权限");
         }
@@ -82,8 +112,19 @@ public class AuthInterceptor implements HandlerInterceptor {
                 || p.startsWith("pay-config")) {
             throw new BizException(ErrorCode.FORBIDDEN, "只有超级管理员可以操作「账号 / 平台配置 / 围栏 / 支付配置」");
         }
-        // 概览页是所有角色登录后的落地页，必须放行，否则非 SUPER 一登录就 403
-        if (matches(p, COMMON_KEYS)) {
+        // 订单导出含佣金/商家收入/骑手收入等财务字段，只归财务角色和 SUPER。
+        // 不能落在 CS 的 "orders" 前缀里，否则客服可导出全量经营数据（已实测复现并修复）。
+        if (p.startsWith("orders/export")) {
+            if (!"FINANCE".equals(role)) {
+                throw new BizException(ErrorCode.FORBIDDEN, "当前角色（" + role + "）无权导出订单财务数据");
+            }
+            return;
+        }
+        // 概览页是所有角色登录后的落地页，必须放行，否则非 SUPER 一登录就 403。
+        // 注意：这里必须用「精确等于」，不能用下面的 matches() 做 contains 模糊匹配，
+        // 否则 common 里的 "overview" 会命中 "finance/overview"，
+        // 导致客服（CS）/审核（AUDITOR）能读到平台全部财务数据（已实测复现并修复）。
+        if (COMMON_EXACT.contains(p)) {
             return;
         }
         boolean allowed = switch (role) {

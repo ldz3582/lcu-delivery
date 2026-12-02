@@ -187,7 +187,17 @@ lcu-delivery/
 cd ops
 ./dev.sh                 # 起 MySQL/Redis + 构建并启动后端
 ./smoke-test.sh          # 另开终端，跑完整链路（可选 ADMIN_PASSWORD=... 测后台）
+./finance-dispatch-test.sh   # 资金与调度专项（SKU/结算/派单/提现），需先导入 demo-sku.sql
+./full-sweep-test.sh        # 全功能回归：200 项断言（含权限隔离/上传/异常码）
+./security-test.sh          # 安全专项：越权/鉴权绕过/注入/并发幂等
+./concurrency-test.sh       # 资金并发：支付/提现/结算/退款 一致性
+./verify-fixes.sh           # 逐条复现验证已修复缺陷（28 项断言）
+./verify-coupon-claimed.sh  # 验证店铺券领取后重新进店仍显示「已领取」
 ```
+
+> 本地首次起库后，除了 `schema.sql` + `seed.sql` + `demo.sql`，还要按顺序执行
+> `ops/sql/migration-*.sql`（`demo.sql` 依赖 feat5 迁移建的 `banner` 表），
+> 以及 `ops/sql/demo-sku.sql`（给商品配规格，否则 SKU 相关用例只能跳过）。
 
 ### Windows 一键启动（本机）
 

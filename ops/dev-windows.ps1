@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   One-click local stack for lcu-delivery on Windows:
   MySQL(3307) + Redis(6380) + API(8082) + admin-web(5176) + H5(5175).
@@ -234,7 +234,12 @@ function Invoke-Start {
   Write-Ok "$ProjLink -> $RepoRoot"
 
   Push-Location $RepoRoot
-  git config --local http.sslBackend openssl 2>$null | Out-Null
+  # 仅当确实是 git 工作区时才设置；否则 git 会以 "fatal: --local can only be
+  # used inside a git repository" 非零退出，在 $ErrorActionPreference='Stop' 下
+  # 直接中断整个启动流程。
+  if (Test-Path (Join-Path $RepoRoot '.git')) {
+    git config --local http.sslBackend openssl 2>$null | Out-Null
+  }
   Pop-Location
 
   if ($Build) {
@@ -397,11 +402,12 @@ function Invoke-Start {
     } elseif (-not (Test-Path (Join-Path $h5Dist 'index.html'))) {
       Write-Warn2 "skip: $h5Dist not built"
     } else {
-      $line = '"' + $nodeExe + '" "' + $serveJs + '" ' + $H5Port + ' "' + $h5Dist + '" ' + $apiBase +
+      # H5 用 Vite base=/h5/ 构建，必须挂载到 /h5/，否则 /h5/assets/* 会回落成 index.html
+      $line = '"' + $nodeExe + '" "' + $serveJs + '" ' + $H5Port + ' "' + $h5Dist + '" ' + $apiBase + ' /h5/' +
               ' >> "' + (Join-Path $Link 'logs\h5.out.log') + '" 2>&1'
       Start-Launcher 'h5' $ProjLink @($line) | Out-Null
-      if (-not (Wait-Http "http://127.0.0.1:$H5Port/" 30)) { throw 'H5 did not start' }
-      Write-Ok 'serving'
+      if (-not (Wait-Http "http://127.0.0.1:$H5Port/h5/" 30)) { throw 'H5 did not start' }
+      Write-Ok 'serving at /h5/'
     }
   }
 

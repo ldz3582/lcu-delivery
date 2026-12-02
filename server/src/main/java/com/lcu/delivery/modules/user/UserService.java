@@ -31,8 +31,15 @@ public class UserService {
     /** 手机号：展示用掩码 + 落库用 AES/GCM 密文（需求 9.4 手机号加密存储）。 */
     public void bindPhone(Long userId, String phone) {
         User user = require(userId);
-        user.setPhoneMask(Crypto.maskPhone(phone));
-        user.setPhoneEnc(crypto.encrypt(phone));
+        String p = phone == null ? "" : phone.trim();
+        // 中国大陆手机号：1 开头 + 第二位 3-9 + 共 11 位数字。
+        // 此前不做校验，任意字符串（"abc"、空串）都会被加密落库，
+        // 前端展示成掩码也看不出错，等真机发短信才会暴露。
+        if (!p.matches("^1[3-9]\\d{9}$")) {
+            throw new BizException(ErrorCode.PARAM, "请输入正确的 11 位手机号");
+        }
+        user.setPhoneMask(Crypto.maskPhone(p));
+        user.setPhoneEnc(crypto.encrypt(p));
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(user);
     }

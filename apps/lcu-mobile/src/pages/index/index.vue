@@ -9,7 +9,14 @@
         <view class="campus" @click="switchCampus">{{ campusName }}</view>
       </view>
       <view class="search">
-        <input v-model="keyword" placeholder="搜店铺、菜品" confirm-type="search" @confirm="load" />
+        <input
+          v-model="keyword"
+          class="search-input"
+          placeholder="搜店铺、菜品"
+          placeholder-class="input-placeholder"
+          confirm-type="search"
+          @confirm="load"
+        />
         <text class="search-btn" @click="load">搜索</text>
       </view>
     </view>
@@ -300,7 +307,17 @@ onPullDownRefresh(async () => {
   padding: 0 24rpx;
   height: 76rpx;
 }
-.search input { flex: 1; font-size: 28rpx; }
+/* 注意：.search 在 .hero 内部，而 .hero 设了 color:#fff。
+   input 不显式给 color 会继承白色，配白色背景就是「白字白底」看不见。 */
+.search .search-input {
+  flex: 1;
+  font-size: 28rpx;
+  color: #1a1d21;
+  background: transparent;
+}
+.search .input-placeholder {
+  color: #9ca3af;
+}
 .search-btn { color: #c2410c; font-size: 28rpx; padding-left: 16rpx; }
 .coupon-bar {
   display: flex; align-items: center; gap: 12rpx;

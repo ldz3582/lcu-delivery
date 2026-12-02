@@ -32,6 +32,10 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
+                // 注意：这里不要放 /api/shops/**。
+                // 它虽是公开接口，但需要「有 token 时识别用户」（店铺券 claimed 标记），
+                // 放进排除列表会让拦截器完全不执行、UserContext 恒为空，
+                // 导致领过的券重新进店又显示成可领取。改由拦截器内 isOptionalAuthPath 处理。
                 .excludePathPatterns(
                         "/api/auth/login",
                         "/api/auth/mock-login",
@@ -41,7 +45,6 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/auth/oauth-login",
                         "/api/admin/login",
                         "/api/categories",
-                        "/api/shops/**",
                         "/api/fence",
                         "/api/identity/config",
                         "/api/announcements",
