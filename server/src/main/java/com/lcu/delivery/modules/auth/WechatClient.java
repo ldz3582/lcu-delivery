@@ -1,6 +1,7 @@
 package com.lcu.delivery.modules.auth;
 
 import com.lcu.delivery.common.BizException;
+import com.lcu.delivery.common.WxResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -26,7 +27,7 @@ public class WechatClient {
                 + "?appid=" + appid + "&secret=" + secret
                 + "&js_code=" + code + "&grant_type=authorization_code";
         try {
-            Map<String, Object> resp = restClient.get().uri(url).retrieve().body(Map.class);
+            Map<String, Object> resp = WxResponse.parse(restClient.get().uri(url));
             if (resp == null || resp.get("openid") == null) {
                 log.warn("code2session 失败: {}", resp);
                 throw new BizException(401, "微信登录失败：" + (resp == null ? "空响应" : resp.get("errmsg")));
@@ -61,7 +62,7 @@ public class WechatClient {
                 + "?appid=" + appid + "&secret=" + secret
                 + "&code=" + code + "&grant_type=authorization_code";
         try {
-            Map<String, Object> resp = restClient.get().uri(url).retrieve().body(Map.class);
+            Map<String, Object> resp = WxResponse.parse(restClient.get().uri(url));
             if (resp == null || resp.get("openid") == null) {
                 log.warn("公众号网页授权失败: {}", resp);
                 throw new BizException(401, "公众号登录失败："

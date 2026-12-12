@@ -102,7 +102,8 @@ fi
 
 # ---------- 5. 目录 ----------
 log "准备目录 $APP_DIR"
-mkdir -p "$APP_DIR"/{data/mysql,data/redis,uploads,admin,init,nginx}
+# backup（单数）是服务器上既有备份目录，必须保留并继续沿用
+mkdir -p "$APP_DIR"/{data/mysql,data/redis,uploads,admin,init,nginx,backup,backups,certs}
 
 # ---------- 6. rsync（deploy.sh 上传依赖它） ----------
 if ! command -v rsync >/dev/null 2>&1; then
@@ -110,4 +111,23 @@ if ! command -v rsync >/dev/null 2>&1; then
   dnf install -y rsync >/dev/null 2>&1 || warn "rsync 安装失败，deploy.sh 会退回 tar 上传"
 fi
 command -v rsync >/dev/null 2>&1 && log "rsync：$(rsync --version | head -1)"
+
+# ---------- 7. 运维脚本权限 + 定时任务（幂等） ----------
+# 上传时经 Windows/rsync 后权限位可能丢失，这里统一补回可执行
+chmod +x "$APP_DIR"/*.sh 2>/dev/null || true
+
+if command -v crontab >/dev/null 2>&1; then
+  log "安装定时任务：每日 03:15 备份 + 每 5 分钟巡检"
+  # 先剔除旧的备份/巡检行再写入：既包括本仓库管的 lcu-managed 行，
+  # 也包括历史上手工加的 /opt/lcu/backup.sh 行（否则会和新任务跑双份）
+  (
+    crontab -l 2>/dev/null | grep -Ev 'lcu-managed:|/opt/lcu/(backup|monitor)\.sh' || true
+    echo "15 3 * * * cd $APP_DIR && PATH=/usr/local/bin:/usr/bin:/bin ./backup.sh --verify >> ./data/backup.log 2>&1 # lcu-managed:backup"
+    echo "*/5 * * * * cd $APP_DIR && PATH=/usr/local/bin:/usr/bin:/bin ./monitor.sh >> ./data/monitor.log 2>&1 || true # lcu-managed:monitor"
+  ) | crontab -
+  crontab -l | grep 'lcu-managed:' | sed 's/^/  /'
+else
+  warn "没有 crontab（未装 cronie？），请手工配置 backup.sh / monitor.sh 的定时任务"
+fi
+
 log "完成"

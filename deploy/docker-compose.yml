@@ -103,8 +103,20 @@ services:
       WX_USER_APPID: ${WX_USER_APPID:-}
       WX_USER_SECRET: ${WX_USER_SECRET:-}
       TENCENT_MAP_KEY: ${TENCENT_MAP_KEY:-}
+      # 公众号（H5 网页授权，可选）
+      WX_MP_APPID: ${WX_MP_APPID:-}
+      WX_MP_SECRET: ${WX_MP_SECRET:-}
+      # 微信支付 v3 真实通道（APP_MOCK_PAY=false 时必填）
+      # 注意：后台「支付配置」页写入的内容优先，这里是回落值
+      WXPAY_MCH_ID: ${WXPAY_MCH_ID:-}
+      WXPAY_MCH_SERIAL_NO: ${WXPAY_MCH_SERIAL_NO:-}
+      WXPAY_API_V3_KEY: ${WXPAY_API_V3_KEY:-}
+      WXPAY_PRIVATE_KEY_PATH: ${WXPAY_PRIVATE_KEY_PATH:-}
+      WXPAY_NOTIFY_URL: ${WXPAY_NOTIFY_URL:-}
     volumes:
       - ./uploads:/app/uploads
+      # 微信支付商户 API 私钥 apiclient_key.pem 按需放这里（容器内 /app/certs）
+      - ./certs:/app/certs:ro
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' && echo ok"]
       interval: 15s
@@ -121,9 +133,16 @@ services:
       - api
     ports:
       - "80:80"
+      # 443 先占位：证书放进 ./certs 并启用 nginx/https.conf 后即可用
+      # （只映射不监听是安全的，比事后改 compose 省一次重启风险）
+      - "443:443"
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # 挂整个目录（不是单文件），这样把 https.conf.example 改成 https.conf 后
+      # 直接 reload 就生效，不用再改 compose。*.example 不会被 nginx 的 *.conf 通配加载。
+      - ./nginx:/etc/nginx/conf.d:ro
       - ./admin:/usr/share/nginx/html:ro
       # 可选：小程序 H5 预览（构建出 h5 时才有内容）
       - ./h5:/usr/share/nginx/h5:ro
+      # TLS 证书：fullchain.pem / privkey.pem 放这里
+      - ./certs:/etc/nginx/certs:ro
     mem_limit: 96m

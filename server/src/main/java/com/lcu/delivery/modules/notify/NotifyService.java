@@ -1,6 +1,7 @@
 package com.lcu.delivery.modules.notify;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lcu.delivery.common.WxResponse;
 import com.lcu.delivery.config.WechatProperties;
 import com.lcu.delivery.modules.admin.SysConfigService;
 import com.lcu.delivery.modules.user.entity.User;
@@ -121,18 +122,15 @@ public class NotifyService {
             data.forEach((k, v) -> fields.put(k, Map.of("value", clip(v))));
             payload.put("data", fields);
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> resp = rest.post()
+            Map<String, Object> resp = WxResponse.parse(rest.post()
                     .uri("https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=" + token)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(payload)
-                    .retrieve()
-                    .body(Map.class);
-            int errcode = resp == null ? -1 : Integer.parseInt(String.valueOf(resp.getOrDefault("errcode", -1)));
+                    .body(payload));
+            int errcode = resp.isEmpty() ? -1 : Integer.parseInt(String.valueOf(resp.getOrDefault("errcode", -1)));
             if (errcode == 0) {
                 record(userId, templateId, bizNo, 1, null);
             } else {
-                String errmsg = resp == null ? "空响应" : String.valueOf(resp.get("errmsg"));
+                String errmsg = resp.isEmpty() ? "空响应" : String.valueOf(resp.get("errmsg"));
                 record(userId, templateId, bizNo, 2, "errcode=" + errcode + " " + errmsg);
             }
         } catch (Exception e) {
@@ -176,9 +174,8 @@ public class NotifyService {
         }
         String url = "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential"
                 + "&appid=" + appid + "&secret=" + secret;
-        @SuppressWarnings("unchecked")
-        Map<String, Object> resp = rest.get().uri(url).retrieve().body(Map.class);
-        if (resp == null || resp.get("access_token") == null) {
+        Map<String, Object> resp = WxResponse.parse(rest.get().uri(url));
+        if (resp.get("access_token") == null) {
             throw new IllegalStateException("获取 access_token 失败：" + resp);
         }
         cachedToken = String.valueOf(resp.get("access_token"));

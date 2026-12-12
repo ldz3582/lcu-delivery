@@ -30,7 +30,7 @@ if [ -z "$KEY" ] || [ ! -f "$KEY" ]; then
 密钥只能由你在后台生成，位置固定：
   1) https://mp.weixin.qq.com → 开发管理 → 开发设置
   2) 页面往下拉到「小程序代码上传」→ 点「生成」（生成过就点「重置」）
-  3) 下载到的 private.wx6c9641b562b16363.key 拖到 ~/Downloads
+  3) 下载到的 private.wx12401168753c16cb.key 拖到 ~/Downloads
 
 放好后再跑一次： ./ops/upload.sh $VER
 

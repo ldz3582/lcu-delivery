@@ -19,6 +19,7 @@ import com.lcu.delivery.modules.shop.entity.Shop;
 import com.lcu.delivery.modules.shop.mapper.ShopMapper;
 import com.lcu.delivery.modules.user.entity.User;
 import com.lcu.delivery.modules.user.mapper.UserMapper;
+import com.lcu.delivery.modules.wxsec.ContentSecurityService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,11 +44,13 @@ public class ReviewService {
     private final JdbcTemplate jdbc;
     private final RiderFinanceService riderFinance;
     private final SysConfigService config;
+    private final ContentSecurityService contentSecurity;
     private final ObjectMapper json = new ObjectMapper();
 
     public ReviewService(ReviewMapper reviewMapper, OrderService orderService, ShopMapper shopMapper,
                          UserMapper userMapper, OrderMapper orderMapper, JdbcTemplate jdbc,
-                         RiderFinanceService riderFinance, SysConfigService config) {
+                         RiderFinanceService riderFinance, SysConfigService config,
+                         ContentSecurityService contentSecurity) {
         this.reviewMapper = reviewMapper;
         this.orderService = orderService;
         this.shopMapper = shopMapper;
@@ -56,6 +59,7 @@ public class ReviewService {
         this.jdbc = jdbc;
         this.riderFinance = riderFinance;
         this.config = config;
+        this.contentSecurity = contentSecurity;
     }
 
     public record CreateReq(Long orderId, Integer shopScore, Integer riderScore,
@@ -90,6 +94,11 @@ public class ReviewService {
         r.setIsAnonymous(Boolean.TRUE.equals(req.anonymous()) ? 1 : 0);
         r.setStatus(1);
         r.setCreatedAt(LocalDateTime.now());
+
+        // UGC 合规：评价正文过微信内容安全检测，命中违规直接拦（code=1002）
+        contentSecurity.checkText("review", userId, r.getContent());
+        contentSecurity.submitImages("review", userId, req.images());
+
         reviewMapper.insert(r);
 
         refreshShopScore(order.getShopId());

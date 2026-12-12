@@ -4,6 +4,7 @@ import com.lcu.delivery.common.BizException;
 import com.lcu.delivery.common.ErrorCode;
 import com.lcu.delivery.common.Result;
 import com.lcu.delivery.common.UserContext;
+import com.lcu.delivery.modules.wxsec.ContentSecurityService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,9 +25,11 @@ public class FeedbackController {
     private static final String[] STATUS_TEXT = {"待处理", "处理中", "已处理"};
 
     private final JdbcTemplate jdbc;
+    private final ContentSecurityService contentSecurity;
 
-    public FeedbackController(JdbcTemplate jdbc) {
+    public FeedbackController(JdbcTemplate jdbc, ContentSecurityService contentSecurity) {
         this.jdbc = jdbc;
+        this.contentSecurity = contentSecurity;
     }
 
     public record FeedbackReq(Integer type, String content, List<String> images, String contact) {
@@ -47,6 +50,9 @@ public class FeedbackController {
         if (type < 1 || type > 4) {
             throw new BizException(ErrorCode.PARAM, "反馈类型不合法");
         }
+        // UGC 合规：反馈正文 + 截图过内容安全检测（命中违规直接拦，code=1002）
+        contentSecurity.checkText("feedback", UserContext.userId(), req.content().trim());
+        contentSecurity.submitImages("feedback", UserContext.userId(), req.images());
         jdbc.update("INSERT INTO feedback (user_id, type, content, images, contact, status, created_at) "
                         + "VALUES (?,?,?,?,?,0,?)",
                 UserContext.userId(), type, req.content().trim(),

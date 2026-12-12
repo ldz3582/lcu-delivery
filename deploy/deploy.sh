@@ -18,8 +18,31 @@ if [ -z "$SERVER" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MVN="${MVN:-$ROOT/../tools/apache-maven-3.9.9/bin/mvn}"
+# Maven 自动探测：环境变量 MVN > PATH 里的 mvn > 仓库旁的工具链
+MVN="${MVN:-}"
+if [ -z "$MVN" ]; then
+  if command -v mvn >/dev/null 2>&1; then
+    MVN="$(command -v mvn)"
+  elif [ -x "$ROOT/../tools/apache-maven-3.9.9/bin/mvn" ]; then
+    MVN="$ROOT/../tools/apache-maven-3.9.9/bin/mvn"
+  else
+    echo "找不到 mvn，请设置 MVN=/path/to/mvn 后重试" >&2
+    exit 1
+  fi
+fi
 STAGE="$ROOT/deploy/.stage"
+
+# Windows 上 esbuild 会在系统临时目录留下被占用/杀软锁定的文件，
+# 打包结束时清理报 "Access is denied" 直接让构建失败。
+# 统一把临时目录指到仓库内（Linux 上同样生效，无副作用）。
+LOCAL_TMP="$ROOT/.local/tmp"
+mkdir -p "$LOCAL_TMP"
+export TMPDIR="$LOCAL_TMP"
+if command -v cygpath >/dev/null 2>&1; then
+  # Node 在 Windows 上读的是 TEMP/TMP，且必须是 Windows 风格路径
+  export TEMP="$(cygpath -w "$LOCAL_TMP")"
+  export TMP="$TEMP"
+fi
 SSH_KEY="${SSH_KEY:-}"
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15)
 [ -n "$SSH_KEY" ] && SSH_OPTS+=(-i "$SSH_KEY" -o IdentitiesOnly=yes)
@@ -60,7 +83,11 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"/{admin,init,nginx,h5}
 cp "$ROOT/deploy/Dockerfile.api" "$ROOT/deploy/docker-compose.yml" "$ROOT/deploy/.env.example" "$STAGE/"
 cp "$ROOT/deploy/bootstrap-server.sh" "$ROOT/deploy/gen-env.sh" "$STAGE/"
+# 运维脚本：每日备份 + 5 分钟巡检（由 bootstrap-server.sh 装进 crontab）
+cp "$ROOT/deploy/backup.sh" "$ROOT/deploy/monitor.sh" "$STAGE/"
 cp "$ROOT/deploy/nginx/default.conf" "$STAGE/nginx/"
+# https.conf.example 也要带上：证书就位后在服务器上改个名就能启用 443
+cp "$ROOT/deploy/nginx/https.conf.example" "$STAGE/nginx/"
 cp "$JAR" "$STAGE/delivery.jar"
 cp -R "$ROOT/apps/admin-web/dist/." "$STAGE/admin/"
 # H5 产物拷进 h5/（compose 把它挂到 /usr/share/nginx/h5）
@@ -80,12 +107,21 @@ echo "  包大小 $(du -sh "$STAGE" | cut -f1)  文件数 $(find "$STAGE" -type 
 
 say "4/6 上传到 $SERVER:$APP_DIR"
 ssh "${SSH_OPTS[@]}" "$SERVER" "mkdir -p $APP_DIR"
-if ssh "${SSH_OPTS[@]}" "$SERVER" 'command -v rsync >/dev/null'; then
+# 本地（如 Windows Git Bash）和服务器都可能没有 rsync，两边都检查，缺一个就走 tar 流
+if command -v rsync >/dev/null 2>&1 && ssh "${SSH_OPTS[@]}" "$SERVER" 'command -v rsync >/dev/null 2>&1'; then
+  # 必须排除的服务器侧状态，否则 --delete 会在每次部署时把它们删掉：
+  #   backup/**   数据库备份（服务器上已有 31 份 + pre-update 快照）
+  #   backups/**  兼容另一种命名，双保险
+  #   certs/**    TLS 证书（重装就得重新申请）
+  #   nginx/https.conf  已在服务器上启用的 443 配置（仓库只提供 .example 模板）
   rsync -az --delete --progress \
-    --exclude 'data/**' --exclude 'uploads/**' --exclude '.env' \
+    --exclude 'data/**' --exclude 'uploads/**' \
+    --exclude 'backup/**' --exclude 'backups/**' \
+    --exclude 'certs/**' --exclude 'nginx/https.conf' --exclude '.env' \
+    --exclude 'admin/.well-known/**' \
     -e "ssh ${SSH_OPTS[*]}" "$STAGE/" "$SERVER:$APP_DIR/"
 else
-  echo "  服务器无 rsync，改用 tar 流上传"
+  echo "  本地或服务器没有 rsync，改用 tar 流上传（不删除远端多余文件，更安全）"
   tar -C "$STAGE" -czf - . | ssh "${SSH_OPTS[@]}" "$SERVER" "tar -xzf - -C $APP_DIR"
 fi
 
@@ -123,3 +159,7 @@ echo
 echo "  管理员账号 admin，密码取自服务器 $APP_DIR/.env 的 ADMIN_INIT_PASSWORD："
 echo "    ssh $SERVER 'grep ADMIN_INIT_PASSWORD $APP_DIR/.env'"
 echo "  （gen-env.sh 首次部署时随机生成，不是固定密码；仅 admin_user 表为空时生效）"
+
+# 显式成功退出：上面健康检查循环里的 `[ "$i" = "30" ] && {...}` 在条件不成立时
+# 返回 1，配合 set -e 会让整个脚本以上一次命令的返回值收尾，看起来像失败。
+exit 0

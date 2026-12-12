@@ -46,14 +46,17 @@ public class DeliveryService {
     private final DeliveryIncidentMapper incidentMapper;
     private final SysConfigService config;
     private final RiderFinanceService riderFinance;
+    private final com.lcu.delivery.modules.wxsec.ContentSecurityService contentSecurity;
 
     public DeliveryService(RiderMapper riderMapper, DeliveryTaskMapper taskMapper,
                            RiderLocationMapper locationMapper, OrderMapper orderMapper,
                            OrderService orderService, ShopService shopService, UserService userService,
                            Crypto crypto, DeliveryIncidentMapper incidentMapper,
-                           SysConfigService config, RiderFinanceService riderFinance) {
+                           SysConfigService config, RiderFinanceService riderFinance,
+                           com.lcu.delivery.modules.wxsec.ContentSecurityService contentSecurity) {
         this.config = config;
         this.riderFinance = riderFinance;
+        this.contentSecurity = contentSecurity;
         this.crypto = crypto;
         this.incidentMapper = incidentMapper;
         this.riderMapper = riderMapper;
@@ -518,6 +521,9 @@ public class DeliveryService {
         if (type < 1 || type > 4) {
             throw new BizException(ErrorCode.PARAM, "异常类型不合法");
         }
+        // UGC 合规：异常上报备注 + 照片过内容安全检测（命中违规直接拦，code=1002）
+        contentSecurity.checkText("incident", userId, req.remark());
+        contentSecurity.submitImages("incident", userId, req.images());
         DeliveryIncident inc = new DeliveryIncident();
         inc.setOrderId(orderId);
         inc.setRiderId(rider.getId());

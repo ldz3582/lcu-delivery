@@ -60,9 +60,9 @@ do_check() {
   echo "  □ 设置 → 服务内容声明 → 隐私保护指引：勾选 位置、相册、剪贴板"
   echo "  □ 开发管理 → 开发设置 → 小程序代码上传：生成密钥 + 配 IP 白名单"
   echo ""
-  echo "⚠ 当前代码最大的拦路虎：微信支付还是空壳（WechatPayGateway 直接抛异常），"
-  echo "  application-prod.yml 里 mock-pay=false，所以线上环境用户下完单付不了款。"
-  echo "  详见 docs/发布微信小程序.md 的「支付怎么办」一节。"
+  echo "⚠ 支付通道已接官方 SDK（WechatPayGateway / WechatPayoutGateway），代码不再是空壳；"
+  echo "  但线上真收款需要 商户号 + APIv3 密钥 + 商户私钥，在后台「支付配置」页填好后做 1 分钱联调。"
+  echo "  提审前确认：评价/售后/反馈/异常上报已接内容安全检测（feature.content_check=true）。"
 }
 
 # ───────────────────────────────────────── 构建

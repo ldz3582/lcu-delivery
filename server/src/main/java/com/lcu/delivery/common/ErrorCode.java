@@ -4,6 +4,8 @@ public final class ErrorCode {
 
     public static final int OK = 0;
     public static final int PARAM = 1001;
+    /** UGC 文本命中内容安全检测（微信 msg_sec_check），前端应提示用户修改后重试 */
+    public static final int CONTENT_RISKY = 1002;
     public static final int UNAUTHORIZED = 401;
     public static final int FORBIDDEN = 403;
     public static final int NOT_FOUND = 404;

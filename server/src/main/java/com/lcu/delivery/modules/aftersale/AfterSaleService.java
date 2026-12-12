@@ -18,6 +18,7 @@ import com.lcu.delivery.modules.shop.entity.Shop;
 import com.lcu.delivery.modules.shop.mapper.ShopMapper;
 import com.lcu.delivery.modules.user.entity.User;
 import com.lcu.delivery.modules.user.mapper.UserMapper;
+import com.lcu.delivery.modules.wxsec.ContentSecurityService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,11 +52,13 @@ public class AfterSaleService {
     private final UserMapper userMapper;
     private final PayService payService;
     private final com.lcu.delivery.modules.admin.SysConfigService config;
+    private final ContentSecurityService contentSecurity;
     private final ObjectMapper json = new ObjectMapper();
 
     public AfterSaleService(AfterSaleMapper afterSaleMapper, OrderMapper orderMapper, OrderService orderService,
                             ShopMapper shopMapper, UserMapper userMapper, PayService payService,
-                            com.lcu.delivery.modules.admin.SysConfigService config) {
+                            com.lcu.delivery.modules.admin.SysConfigService config,
+                            ContentSecurityService contentSecurity) {
         this.afterSaleMapper = afterSaleMapper;
         this.orderMapper = orderMapper;
         this.orderService = orderService;
@@ -63,6 +66,7 @@ public class AfterSaleService {
         this.userMapper = userMapper;
         this.payService = payService;
         this.config = config;
+        this.contentSecurity = contentSecurity;
     }
 
     public record CreateReq(Long orderId, Integer type, String reason, Integer amount, List<String> images) {
@@ -111,6 +115,11 @@ public class AfterSaleService {
         if (amount > payAmount) {
             throw new BizException(ErrorCode.PARAM, "申请金额不能超过订单实付");
         }
+        // UGC 合规：售后原因 + 举证图片过内容安全检测（命中违规直接拦，code=1002）。
+        // 放在订单与状态校验之后，避免无效请求白白消耗微信内容安全接口配额。
+        contentSecurity.checkText("aftersale", userId, req.reason());
+        contentSecurity.submitImages("aftersale", userId, req.images());
+
         LocalDateTime now = LocalDateTime.now();
         AfterSale as = new AfterSale();
         as.setOrderId(order.getId());

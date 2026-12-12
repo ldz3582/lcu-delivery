@@ -82,7 +82,7 @@ lcu-delivery/
 | 菜品搜索（搜店名**或菜名**，卡片回显命中的菜） | ✅ | `ShopService.list`，命中菜名反查店铺并带 `matchedProducts` |
 | 收藏店铺 | ❌ 未做 | 无表无接口（二期） |
 | 购物车 / 下单 | ✅ | 本地 Pinia + `POST /api/cart/calculate` 服务端算价、库存原子扣减、围栏与起送拦截 |
-| 微信支付 | ⚠️ 仅模拟 | `WechatPayGateway` 是待接 SDK 的空壳；本地 `app.mock-pay=true` 走 mock |
+| 微信支付 | ✅ 已接官方 SDK | `WechatPayGateway`（JSAPI 下单 / 退款 / 回调验签），后台「支付配置」页可视化配置并热生效；本地 `app.mock-pay=true` 走 mock |
 | 优惠券 / 满减 | ✅ | 领券中心、我的券、算价抵扣、下单核销、取消/退款自动返券；后台可发券上下架 |
 | 订单追踪（接单→出餐→取餐→送达） | ✅ | `GET /api/orders/{id}/track`：六节点时间轴 + 状态流水，前端 5 秒轮询 |
 | 查看骑手位置 | ✅ | 骑手上报 `rider_location`，用户端 track 返回最新坐标 + 地图/连线 + ETA |
@@ -111,7 +111,8 @@ lcu-delivery/
 | 平台佣金自动扣除 | ✅ | 下单即算 `commission`，订单完成生成结算单，T+N 入钱包 |
 | 提现申请 / 记录 / 平台审核 | ✅ | `/api/merchant/withdrawals`（申请即冻结）、`/api/admin/withdrawals`（通过释放冻结 / 驳回退回余额） |
 
-> 商家端资金目前是**模拟打款**：审核通过只把冻结金额释放并置「已到账」，真实环境要接微信「商家转账到零钱」。
+> 商家/骑手提现已接官方「商家转账到零钱」（`WechatPayoutGateway`），但商户平台需先开通该权限；
+> 没开通时后台审核通过只会释放冻结金额并置「已到账」，不产生真实打款。
 
 ## 骑手端功能覆盖（对照需求 2.3）
 
@@ -166,6 +167,7 @@ lcu-delivery/
 | --- | --- | --- |
 | `feature.identity_check` | `false` | 校内身份核验。关：不限制非本校人员注册下单；开：未核验用户下单返回 `2005` |
 | `feature.address_parse` | `true` | 地址粘贴解析 |
+| `feature.content_check` | `true` | UGC 内容安全检测（评价 / 售后 / 反馈 / 骑手异常上报）。需配小程序 AppID/Secret 才会真调用微信 `msg_sec_check`；命中违规返回 `1002` |
 | `delivery.fence_enforce` | `true` | 下单强制校验校园围栏，超出返回 `2001` |
 | `delivery.peak_bonus` 等 | — | 计价、结算、并发上限等 |
 
@@ -278,7 +280,7 @@ H5 端不需要配 `VITE_API_BASE`：默认走同源相对路径，由静态服�
 ## 与生产的差距（按手册第四章补齐）
 
 1. **真实微信登录**：`app.mock-login=false` + 填 `WX_USER_APPID/SECRET`
-2. **真实支付**：按 `WechatPayGateway` 注释接入官方 SDK，`app.mock-pay=false`
+2. **真实支付**：代码已接官方 SDK（`WechatPayGateway`），只差商户号 —— 后台「支付配置」页填 `mchid`/serial/APIv3/商户私钥/回调地址后 `app.mock-pay=false`
 3. **Redis 缓存**：目前开关走内存缓存，规模化后换 Redis
 4. **对象存储**：图片先存 URL，上传接口接 COS/OSS
 5. **订阅消息**：模板 ID 到位后接 `notify_log` 表发送
