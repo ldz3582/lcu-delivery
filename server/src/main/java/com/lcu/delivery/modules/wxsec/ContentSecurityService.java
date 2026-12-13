@@ -2,6 +2,7 @@ package com.lcu.delivery.modules.wxsec;
 
 import com.lcu.delivery.common.BizException;
 import com.lcu.delivery.common.ErrorCode;
+import com.lcu.delivery.common.WxAccessTokenService;
 import com.lcu.delivery.common.WxResponse;
 import com.lcu.delivery.config.WechatProperties;
 import com.lcu.delivery.modules.admin.SysConfigService;
@@ -58,25 +59,49 @@ public class ContentSecurityService {
     /** 命中违规时微信返回的业务错误码。 */
     private static final int ERRCODE_RISKY = 87014;
 
-    private final WechatProperties wechat;
     private final SysConfigService config;
     private final JdbcTemplate jdbc;
+    /** access_token 走全局共享缓存，避免与 NotifyService 互相踩掉（见 WxAccessTokenService 注释） */
+    private final com.lcu.delivery.common.WxAccessTokenService tokens;
 
     private final RestClient restClient = RestClient.builder()
-            .requestFactory(timeoutFactory())
+            .requestFactory(jdkFactory())
+            .requestInterceptor(new WxLoggingInterceptor())
             .build();
+
+    /**
+     * 排查用：把真正发出去的请求与收到的响应打到日志里。
+     * 微信对某些报文会直接回 412 空响应，只看异常看不出差别，必须看到原始报文。
+     */
+    static class WxLoggingInterceptor implements org.springframework.http.client.ClientHttpRequestInterceptor {
+        @Override
+        public org.springframework.http.client.ClientHttpResponse intercept(
+                org.springframework.http.HttpRequest request, byte[] body,
+                org.springframework.http.client.ClientHttpRequestExecution execution) throws java.io.IOException {
+            String masked = request.getURI().toString().replaceAll("access_token=[^&]+", "access_token=***");
+            log.info("[wx-req] {} {}", request.getMethod(), masked);
+            log.info("[wx-req] headers={}", request.getHeaders().toSingleValueMap());
+            log.info("[wx-req] body={}", new String(body, java.nio.charset.StandardCharsets.UTF_8));
+            try {
+                org.springframework.http.client.ClientHttpResponse resp = execution.execute(request, body);
+                log.info("[wx-resp] status={}", resp.getStatusCode());
+                return resp;
+            } catch (org.springframework.web.client.HttpClientErrorException e) {
+                log.warn("[wx-resp] 错误状态={} body={}", e.getStatusCode(), e.getResponseBodyAsString());
+                throw e;
+            }
+        }
+    }
 
     /** 图片检测要求公网可访问的 URL；没配公网前缀时只做文本检测。 */
     @Value("${app.public-base-url:}")
     private String publicBaseUrl;
 
-    private volatile String cachedToken;
-    private volatile long tokenExpireAt;
-
-    public ContentSecurityService(WechatProperties wechat, SysConfigService config, JdbcTemplate jdbc) {
-        this.wechat = wechat;
+    public ContentSecurityService(SysConfigService config, JdbcTemplate jdbc,
+                                  com.lcu.delivery.common.WxAccessTokenService tokens) {
         this.config = config;
         this.jdbc = jdbc;
+        this.tokens = tokens;
     }
 
     private static SimpleClientHttpRequestFactory timeoutFactory() {
@@ -84,6 +109,26 @@ public class ContentSecurityService {
         // 微信侧抖动不能拖慢下单/评价主链路
         f.setConnectTimeout(2000);
         f.setReadTimeout(3000);
+        return f;
+    }
+
+    /**
+     * 实际使用的请求工厂：改用 JDK 内置 java.net.http.HttpClient。
+     *
+     * <p>为什么换掉 {@link SimpleClientHttpRequestFactory}：本项目实测
+     * {@code HttpURLConnection} 发出的 msg_sec_check 请求会被微信以
+     * <b>HTTP 412 空响应</b>拒绝，而同样的 URL / token / body / UA
+     * 用 curl 从宿主机和容器内发都是 200（IPv4、HTTP/1.1、HTTP/2 都试过）。
+     * 换成 JDK HttpClient 后报文由另一套实现生成，可绕开这个差异。
+     */
+    private static org.springframework.http.client.JdkClientHttpRequestFactory jdkFactory() {
+        java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(2))
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .build();
+        org.springframework.http.client.JdkClientHttpRequestFactory f =
+                new org.springframework.http.client.JdkClientHttpRequestFactory(client);
+        f.setReadTimeout(java.time.Duration.ofSeconds(3));
         return f;
     }
 
@@ -101,9 +146,7 @@ public class ContentSecurityService {
         if (content == null || content.isBlank()) {
             return;
         }
-        String appid = appid();
-        String secret = secret();
-        if (appid == null || secret == null) {
+        if (!tokens.configured()) {
             return; // 未配置微信凭证：本地/内网环境不检测
         }
         if (!config.getBool("feature.content_check", true)) {
@@ -164,9 +207,7 @@ public class ContentSecurityService {
         if (images == null || images.isEmpty()) {
             return;
         }
-        String appid = appid();
-        String secret = secret();
-        if (appid == null || secret == null) {
+        if (!tokens.configured()) {
             return;
         }
         if (!config.getBool("feature.content_check", true)) {
@@ -236,36 +277,28 @@ public class ContentSecurityService {
     // ------------------------------------------------------------------ 内部
 
     private Map<String, Object> post(String url, Map<String, Object> body) {
-        String token = accessToken();
+        try {
+            return postOnce(url, body);
+        } catch (Exception e) {
+            // token 可能被其他消费者刷掉（微信 access_token 应用级唯一），
+            // 表现可能是 HTTP 401/412 空响应或 errcode 40001。
+            // 这里刷新 token 重试一次，避免内容审核因 token 失效而静默放行。
+            if (WxAccessTokenService.isTokenExpired(e)) {
+                log.warn("内容安全接口疑似 token 失效，刷新后重试：{}", e.toString());
+                tokens.invalidate();
+                return postOnce(url, body);
+            }
+            throw e;
+        }
+    }
+
+    private Map<String, Object> postOnce(String url, Map<String, Object> body) {
+        String token = tokens.token();
         // 微信接口错误分支常返回 text/plain，统一走 WxResponse 解析
         return WxResponse.parse(restClient.post()
                 .uri(url + "?access_token=" + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body));
-    }
-
-    /** access_token 有效 7200 秒，提前 5 分钟过期，避免边界失败。 */
-    private String accessToken() {
-        long now = System.currentTimeMillis();
-        String token = cachedToken;
-        if (token != null && now < tokenExpireAt) {
-            return token;
-        }
-        synchronized (this) {
-            if (cachedToken != null && System.currentTimeMillis() < tokenExpireAt) {
-                return cachedToken;
-            }
-            String url = TOKEN_URL + "?grant_type=client_credential&appid=" + appid() + "&secret=" + secret();
-            Map<String, Object> resp = WxResponse.parse(restClient.get().uri(url));
-            Object t = resp == null ? null : resp.get("access_token");
-            if (t == null) {
-                throw new IllegalStateException("获取 access_token 失败：" + resp);
-            }
-            int expiresIn = intOf(resp.get("expires_in"), 7200);
-            cachedToken = String.valueOf(t);
-            tokenExpireAt = System.currentTimeMillis() + Math.max(60, expiresIn - 300) * 1000L;
-            return cachedToken;
-        }
     }
 
     /** 审计留痕。写库失败不能影响业务，因此整体 catch。 */
@@ -281,16 +314,6 @@ public class ContentSecurityService {
         } catch (Exception e) {
             log.warn("写 content_audit_log 失败：{}", e.toString());
         }
-    }
-
-    private String appid() {
-        return wechat == null || wechat.miniapp() == null || blank(wechat.miniapp().appid())
-                ? null : wechat.miniapp().appid().trim();
-    }
-
-    private String secret() {
-        return wechat == null || wechat.miniapp() == null || blank(wechat.miniapp().secret())
-                ? null : wechat.miniapp().secret().trim();
     }
 
     private static boolean blank(String s) {

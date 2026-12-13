@@ -52,14 +52,16 @@ public class NotifyService {
             }})
             .build();
 
-    private volatile String cachedToken;
-    private volatile long tokenExpireAtMillis;
+    /** access_token 走全局共享缓存（与内容安全检测共用），避免互相踩掉 */
+    private final com.lcu.delivery.common.WxAccessTokenService tokens;
 
-    public NotifyService(UserMapper userMapper, SysConfigService config, WechatProperties wechat, JdbcTemplate jdbc) {
+    public NotifyService(UserMapper userMapper, SysConfigService config, WechatProperties wechat,
+                         JdbcTemplate jdbc, com.lcu.delivery.common.WxAccessTokenService tokens) {
         this.userMapper = userMapper;
         this.config = config;
         this.wechat = wechat;
         this.jdbc = jdbc;
+        this.tokens = tokens;
     }
 
     public record Template(String key, String title, String templateId, boolean configured) {
@@ -168,20 +170,7 @@ public class NotifyService {
     // ---------------- 内部 ----------------
 
     private String accessToken(String appid, String secret) {
-        long now = System.currentTimeMillis();
-        if (cachedToken != null && now < tokenExpireAtMillis) {
-            return cachedToken;
-        }
-        String url = "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential"
-                + "&appid=" + appid + "&secret=" + secret;
-        Map<String, Object> resp = WxResponse.parse(rest.get().uri(url));
-        if (resp.get("access_token") == null) {
-            throw new IllegalStateException("获取 access_token 失败：" + resp);
-        }
-        cachedToken = String.valueOf(resp.get("access_token"));
-        long expiresIn = Long.parseLong(String.valueOf(resp.getOrDefault("expires_in", 7200)));
-        tokenExpireAtMillis = now + Math.max(60, expiresIn - 300) * 1000;
-        return cachedToken;
+        return tokens.token();
     }
 
     private void record(Long userId, String templateId, String bizNo, int status, String error) {
