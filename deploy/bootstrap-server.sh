@@ -32,8 +32,13 @@ swapon --show
 # ---------- 2. Docker ----------
 # 坑：Alibaba Cloud Linux 3 系统源里的 `docker` 是 podman-docker 的 shim，
 #     装完没有 docker.service，compose 会去找 /run/podman/podman.sock。
-#     判定标准：必须有 docker.service 且 docker info 能拿到 ServerVersion。
-docker_ok() { systemctl list-unit-files 2>/dev/null | grep -q '^docker.service' && docker info >/dev/null 2>&1; }
+#
+# 判定标准就是「docker info 能拿到 ServerVersion」——**不要**写成
+#   systemctl list-unit-files | grep -q '^docker.service' && docker info
+# 本脚本是 `set -uo pipefail`：grep -q 命中后会立刻关闭管道，systemctl 收到 SIGPIPE
+# 返回非零，整条管道被判失败 → 误判「Docker 未就绪」→ 触发重装 docker 的危险动作。
+# 2026-12-13 实测踩过：docker 明明在跑、容器全健康，却走进了重装分支。
+docker_ok() { docker info >/dev/null 2>&1; }
 
 if docker_ok; then
   log "Docker 已就绪：$(docker --version)"
@@ -56,9 +61,11 @@ gpgkey=https://mirrors.aliyun.com/docker-ce/linux/centos/gpg
 EOF
   dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null || {
     echo "FATAL: docker-ce 安装失败"; exit 1; }
+  # 只有真的走过安装，才允许重启守护进程；已在运行就绝不重启（避免打断线上容器）
+  systemctl enable --now docker >/dev/null 2>&1 || true
+  sleep 2
+  docker_ok || { echo "FATAL: docker 守护进程未就绪（重装后仍不可用）"; exit 1; }
 fi
-
-systemctl enable --now docker >/dev/null 2>&1 || true
 docker_ok || { echo "FATAL: docker 守护进程未就绪"; exit 1; }
 log "docker info: $(docker info --format '{{.ServerVersion}} / {{.Driver}}')"
 

@@ -12,7 +12,9 @@ import { currentRole, hasLogin, HOME } from '../../utils/auth'
 
 onLoad(() => {
   const role = currentRole()
-  if (hasLogin() && role && HOME[role]) {
+  const ok = hasLogin()
+  console.log('[lcu-launch] 启动判断 hasLogin=' + ok + ' role=' + (role || '(空)'))
+  if (ok && role && HOME[role]) {
     uni.reLaunch({ url: HOME[role] })
   } else {
     uni.reLaunch({ url: '/pages/login/index' })

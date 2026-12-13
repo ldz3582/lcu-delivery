@@ -15,6 +15,8 @@ package com.lcu.delivery.modules.pay;
  * @param apiV3Key      APIv3 密钥（32 字节明文）
  * @param privateKeyPem 商户 API 私钥 PEM 内容
  * @param notifyUrl     支付回调地址（必须 https）
+ * @param publicKeyPem  微信支付公钥 PEM（新版商户没有「平台证书」，用公钥验签，可空）
+ * @param publicKeyId   微信支付公钥 ID（形如 PUB_KEY_ID_xxx，与公钥配套）
  * @param source        db / env，仅用于诊断展示
  */
 public record WechatPaySettings(
@@ -26,11 +28,24 @@ public record WechatPaySettings(
         String apiV3Key,
         String privateKeyPem,
         String notifyUrl,
+        String publicKeyPem,
+        String publicKeyId,
         String source
 ) {
 
     public boolean mock() {
         return !"real".equalsIgnoreCase(mode);
+    }
+
+    /**
+     * 是否使用「微信支付公钥」模式。
+     *
+     * <p>2024 年后新开的商户号不再下发平台证书（{@code /v3/certificates} 返回
+     * RESOURCE_NOT_EXISTS），必须在商户平台申请「微信支付公钥」，
+     * 用公钥 + 公钥 ID 验签。两者都配了才走这条路，否则回落到平台证书模式。
+     */
+    public boolean usePublicKeyMode() {
+        return !blank(publicKeyPem) && !blank(publicKeyId);
     }
 
     /** 真实通道还缺哪些项（空列表 = 齐全）。 */
@@ -48,7 +63,8 @@ public record WechatPaySettings(
     /** 配置指纹：任一关键项变化就重建 SDK 客户端。 */
     public String fingerprint() {
         return mode + "|" + appId + "|" + mpAppId + "|" + mchId + "|" + serialNo
-                + "|" + hash(apiV3Key) + "|" + hash(privateKeyPem) + "|" + notifyUrl;
+                + "|" + hash(apiV3Key) + "|" + hash(privateKeyPem) + "|" + notifyUrl
+                + "|" + hash(publicKeyPem) + "|" + publicKeyId;
     }
 
     private static String hash(String s) {

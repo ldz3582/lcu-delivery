@@ -48,7 +48,8 @@ export const ROLE_DESC: Record<Role, string> = {
 }
 
 export function currentRole(): Role | '' {
-  return (uni.getStorageSync(ROLE_KEY) || '') as Role | ''
+  const r = (uni.getStorageSync(ROLE_KEY) || '') as Role | ''
+  return r
 }
 
 export function currentUser(): LoginResp | null {
@@ -141,6 +142,9 @@ export async function loginByWechat(): Promise<LoginResp> {
   const resp = await http.post<LoginResp>('/api/auth/login', { code }, { showError: false })
   const role = ((resp.role || 'USER') === 'ADMIN' ? 'USER' : (resp.role || 'USER')) as Role
   persist(resp, role)
+  // 排查用：确认接口返回了什么、本地是否真的写进去了
+  console.log('[lcu-login] 接口返回 role=' + resp.role + ' token长度=' + (resp.token ? resp.token.length : 0))
+  console.log('[lcu-login] 写入后 token=' + (getToken() ? '有(' + getToken().length + ')' : '无') + ' 角色=' + (currentRole() || '(空)'))
   return resp
 }
 
@@ -173,6 +177,7 @@ export async function finishOAuthLogin(code: string): Promise<LoginResp> {
 }
 
 export function logout() {
+  console.log('[lcu-logout] logout() 被调用，将清空登录态并回登录页')
   clearToken()
   uni.removeStorageSync(PREV_USER_KEY)
   uni.reLaunch({ url: '/pages/login/index' })
@@ -200,12 +205,29 @@ export async function switchTo(role: Role): Promise<void> {
 }
 
 /**
- * 页面守卫：未登录 → 登录页；身份不符 → 回到自己角色的首页。
+ * 只要求「已登录」，不限定角色。
+ *
+ * 为什么需要：商家/骑手入驻是**任何用户都能发起**的（先申请、审核通过后才变成商家/骑手）。
+ * 原来这些页面用 guard('MERCHANT') 守卫，导致普通用户根本打不开入驻页——
+ * mock 环境靠切身份绕过了，生产环境（mock 关闭）就彻底进不去。
+ */
+export function requireLogin(): boolean {
+  if (!getToken()) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return false
+  }
+  return true
+}
+
+/**
  * 在页面 onShow 里调用，返回 false 时页面不要再拉数据。
  */
 export function guard(role: Role): boolean {
   const r = currentRole()
-  if (!getToken() || !r) {
+  const t = getToken()
+  // 排查用：登录后被莫名打回登录页时，这行能直接看出是 token 丢了还是角色丢了
+  console.log('[lcu-guard] 需要=' + role + ' 当前角色=' + (r || '(空)') + ' token=' + (t ? '有(' + t.length + ')' : '无'))
+  if (!t || !r) {
     uni.reLaunch({ url: '/pages/login/index' })
     return false
   }

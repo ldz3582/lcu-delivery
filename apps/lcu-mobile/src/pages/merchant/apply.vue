@@ -149,7 +149,7 @@
 import { computed, reactive, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { api, merchantApi, uploadImage, type Category, type MerchantStatus } from '../../api'
-import { guard } from '../../utils/auth'
+import { requireLogin, loginByWechat, currentRole } from '../../utils/auth'
 
 type UploadKind = 'license' | 'permit' | 'photos'
 
@@ -328,7 +328,8 @@ async function submit() {
 }
 
 onShow(async () => {
-  if (!guard('MERCHANT')) return
+  // 入驻申请是任何已登录用户都能发起的，不能要求「已经是商家」
+  if (!requireLogin()) return
   loading.value = true
   await loadStatus()
 
@@ -340,9 +341,23 @@ onShow(async () => {
     }
   }
 
-  // 已通过审核：直接进商家端，不留在入驻页
+  // 已通过审核：先静默重新登录，把服务端刚升级的角色（MERCHANT）刷到本地，
+  // 否则本地还是 USER，直接跳商家端会被 guard 打回登录页。
   if (st.value?.applied && st.value.auditStatus === 1) {
-    uni.reLaunch({ url: '/pages/merchant/orders' })
+    try {
+      await loginByWechat()
+    } catch (e) {
+      console.warn('[merchant-apply] 刷新角色失败', e)
+    }
+    if (currentRole() === 'MERCHANT') {
+      uni.reLaunch({ url: '/pages/merchant/orders' })
+    } else {
+      uni.showModal({
+        title: '角色尚未生效',
+        content: '审核已通过，但账号角色还没刷新。请退出小程序后重新进入。',
+        showCancel: false
+      })
+    }
     return
   }
 

@@ -2,9 +2,12 @@ package com.lcu.delivery.modules.pay;
 
 import com.lcu.delivery.common.BizException;
 import com.lcu.delivery.common.ErrorCode;
+import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
+import com.wechat.pay.java.core.RSAPublicKeyConfig;
 import com.wechat.pay.java.core.http.DefaultHttpClientBuilder;
 import com.wechat.pay.java.core.http.HttpClient;
+import com.wechat.pay.java.core.notification.NotificationConfig;
 import com.wechat.pay.java.core.notification.NotificationParser;
 import com.wechat.pay.java.service.payments.h5.H5Service;
 import com.wechat.pay.java.service.payments.jsapi.JsapiServiceExtension;
@@ -41,7 +44,7 @@ public class WechatPaySdkFactory {
 
     /** 一次构建出来的客户端集合。 */
     public record Sdk(
-            RSAAutoCertificateConfig config,
+            Config config,
             JsapiServiceExtension jsapi,
             RefundService refund,
             H5Service h5,
@@ -62,19 +65,43 @@ public class WechatPaySdkFactory {
         }
         Path keyFile = materializePrivateKey(s);
         try {
-            RSAAutoCertificateConfig config = new RSAAutoCertificateConfig.Builder()
-                    .merchantId(s.mchId())
-                    .privateKeyFromPath(keyFile.toString())
-                    .merchantSerialNumber(s.serialNo())
-                    .apiV3Key(s.apiV3Key())
-                    .build();
+            // Config 用于各类 service 构建；NotificationConfig 用于回调验签/解密。
+            // 两个具体实现类都同时实现了这两个接口，这里分别持有，避免强制转换。
+            Config config;
+            NotificationConfig notifyConfig;
+            if (s.usePublicKeyMode()) {
+                // 2024 年后新开的商户号不再下发「平台证书」（/v3/certificates 返回
+                // RESOURCE_NOT_EXISTS），必须在商户平台申请「微信支付公钥」，
+                // 用公钥 + 公钥 ID 验签。否则 SDK 初始化会 404。
+                RSAPublicKeyConfig c = new RSAPublicKeyConfig.Builder()
+                        .merchantId(s.mchId())
+                        .privateKeyFromPath(keyFile.toString())
+                        .merchantSerialNumber(s.serialNo())
+                        .apiV3Key(s.apiV3Key())
+                        .publicKey(s.publicKeyPem())
+                        .publicKeyId(s.publicKeyId())
+                        .build();
+                config = c;
+                notifyConfig = c;
+                log.info("微信支付客户端已构建：公钥模式 publicKeyId={}", s.publicKeyId());
+            } else {
+                RSAAutoCertificateConfig c = new RSAAutoCertificateConfig.Builder()
+                        .merchantId(s.mchId())
+                        .privateKeyFromPath(keyFile.toString())
+                        .merchantSerialNumber(s.serialNo())
+                        .apiV3Key(s.apiV3Key())
+                        .build();
+                config = c;
+                notifyConfig = c;
+                log.info("微信支付客户端已构建：平台证书模式 mchId={}", s.mchId());
+            }
             return new Sdk(
                     config,
                     new JsapiServiceExtension.Builder().config(config).build(),
                     new RefundService.Builder().config(config).build(),
                     new H5Service.Builder().config(config).build(),
                     new NativePayService.Builder().config(config).build(),
-                    new NotificationParser(config),
+                    new NotificationParser(notifyConfig),
                     new DefaultHttpClientBuilder().config(config).build());
         } catch (BizException e) {
             throw e;

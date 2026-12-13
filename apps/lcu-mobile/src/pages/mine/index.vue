@@ -42,6 +42,21 @@
         </view>
         <text class="arrow">›</text>
       </view>
+      <!-- 入驻入口：任何用户都能申请，审核通过后自动升级为商家/骑手 -->
+      <view class="item" @click="go('/pages/merchant/apply')">
+        <view>
+          <view>商家入驻</view>
+          <view class="muted">提交店铺资料，审核通过后进入商家端</view>
+        </view>
+        <text class="arrow">›</text>
+      </view>
+      <view class="item" @click="go('/pages/rider/apply')">
+        <view>
+          <view>骑手入驻</view>
+          <view class="muted">提交身份资料，审核通过后进入骑手端</view>
+        </view>
+        <text class="arrow">›</text>
+      </view>
       <view class="item" @click="onContact">
         <view>
           <view>联系客服</view>
@@ -100,7 +115,8 @@
       </view>
     </view>
 
-    <view class="card">
+    <!-- 切换身份：仅内测 / mock 环境 -->
+    <view v-if="mockLogin" class="card">
       <view class="sec-title">切换身份</view>
       <view class="grid">
         <view
@@ -115,7 +131,8 @@
       </view>
     </view>
 
-    <view class="card">
+    <!-- 本地联调提示：仅内测 / mock 环境 -->
+    <view v-if="mockLogin" class="card">
       <view class="muted">当前环境：本地联调（模拟登录 / 模拟支付）</view>
       <view class="muted mt8">配置真实 AppID 后，登录会走微信 openid</view>
     </view>
@@ -135,6 +152,13 @@ import { api, identityApi, merchantApi, riderApi } from '../../api'
 import { hasConfiguredTemplate, requestSubscribe } from '../../utils/subscribe'
 
 const role = ref<Role>(currentRole() || 'USER')
+/**
+ * 后端是否 mock 环境（生产为 false）。
+ * false 时隐藏「切换身份」和「当前环境：本地联调」两块内测内容——
+ * 这些对真实用户毫无意义，审核员看到会直接判定为「未完成开发」。
+ * 默认 true：请求失败时保持原行为，不会误藏功能。
+ */
+const mockLogin = ref(true)
 const nickname = ref('')
 const merchantStatusText = ref('查看入驻资料与审核进度')
 const riderStatusText = ref('查看骑手入驻资料与审核进度')
@@ -248,6 +272,10 @@ async function loadIdentity() {
   try {
     // 用公开的 config 决定是否展示，避免后台关闭核验时仍显示「校内身份」卡片
     const cfg = await identityApi.config()
+    // 生产环境收起内测内容（切换身份 / 本地联调提示）
+    if (typeof (cfg as any)?.mockLogin === 'boolean') {
+      mockLogin.value = (cfg as any).mockLogin
+    }
     identityVisible.value = cfg?.required === true
     if (!identityVisible.value) return
     identity.value = (await identityApi.status()) as any

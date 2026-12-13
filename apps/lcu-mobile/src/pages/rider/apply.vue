@@ -161,7 +161,7 @@
 import { computed, reactive, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { riderApi, uploadImage, type RiderStatus } from '../../api'
-import { guard } from '../../utils/auth'
+import { requireLogin, loginByWechat, currentRole } from '../../utils/auth'
 
 type UploadField = 'idCardFront' | 'idCardBack' | 'studentCard'
 
@@ -326,13 +326,28 @@ async function submit() {
 }
 
 onShow(async () => {
-  if (!guard('RIDER')) return
+  // 入驻申请是任何已登录用户都能发起的，不能要求「已经是骑手」
+  if (!requireLogin()) return
   loading.value = true
   await loadStatus()
 
-  // 已通过审核：直接进抢单大厅
+  // 已通过审核：先静默重新登录，把服务端刚升级的角色（RIDER）刷到本地，
+  // 否则本地还是 USER，直接跳抢单大厅会被 guard 打回登录页。
   if (st.value?.applied && st.value.auditStatus === 1) {
-    uni.reLaunch({ url: '/pages/rider/pool' })
+    try {
+      await loginByWechat()
+    } catch (e) {
+      console.warn('[rider-apply] 刷新角色失败', e)
+    }
+    if (currentRole() === 'RIDER') {
+      uni.reLaunch({ url: '/pages/rider/pool' })
+    } else {
+      uni.showModal({
+        title: '角色尚未生效',
+        content: '审核已通过，但账号角色还没刷新。请退出小程序后重新进入。',
+        showCancel: false
+      })
+    }
     return
   }
 

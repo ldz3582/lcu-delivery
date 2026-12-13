@@ -51,6 +51,7 @@ function compact(data: any, dropEmptyString: boolean) {
 function gotoLogin() {
   const pages = getCurrentPages()
   const cur = pages.length ? pages[pages.length - 1].route : ''
+  console.log('[lcu-401] 收到业务码401，当前页=' + (cur || '(空)'))
   if (cur === 'pages/login/index') return
   setTimeout(() => uni.reLaunch({ url: '/pages/login/index' }), 50)
 }

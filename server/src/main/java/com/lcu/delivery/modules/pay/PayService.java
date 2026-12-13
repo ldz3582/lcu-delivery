@@ -134,6 +134,54 @@ public class PayService {
         }
     }
 
+    /**
+     * 主动对账：拿这个订单最新的支付单去问微信真实状态，已支付就补记。
+     *
+     * <p>为什么必须有：微信异步回调可能延迟、丢失，或被网关/证书链问题挡在外面
+     * （本项目实测支付回调与退款回调**都没到达**）。只依赖回调的话，用户付完款立刻
+     * 退出小程序，订单会一直停在「待支付」，随后被超时任务当未支付关单——
+     * 钱付了、单没了。所以关单前和对账任务都必须走这里。
+     *
+     * <p>查询本身失败（网络/微信抖动）会向上抛出，由调用方决定是否保守跳过。
+     *
+     * @return true = 微信确认已支付（或本地本来就已记过）；false = 确实没付
+     */
+    @Transactional
+    public boolean reconcileOrder(Long orderId) {
+        Payment payment = paymentMapper.selectOne(Wrappers.<Payment>lambdaQuery()
+                .eq(Payment::getOrderId, orderId)
+                .orderByDesc(Payment::getId)
+                .last("limit 1"));
+        if (payment == null) {
+            return false;
+        }
+        // 没发起过预支付，用户不可能付过款，不必问微信
+        if (payment.getPrepayId() == null || payment.getPrepayId().isBlank()) {
+            return false;
+        }
+        if (payment.getStatus() != null && payment.getStatus() == 1) {
+            return true;
+        }
+        PayGateway.NotifyResult r = gateway.query(payment.getOutTradeNo());
+        if (r == null) {
+            if (gateway.mock()) {
+                return false;   // 模拟通道没有远端订单，无从对账
+            }
+            // ⚠️ 关键：真实通道返回 null 表示「查单本身失败」（WechatPayGateway.query
+            // 把异常吞成了 null），此时**无法判断**用户是否已支付。绝不能当成「没付」，
+            // 否则网络一抖就会把已付款的订单当未支付关掉。抛出去让调用方保守跳过。
+            throw new IllegalStateException(
+                    "微信主动查单失败，无法确认支付状态 outTradeNo=" + payment.getOutTradeNo());
+        }
+        if (!r.success()) {
+            return false;
+        }
+        markPaid(payment.getOutTradeNo(), r.transactionId());
+        log.info("主动对账补记支付成功 orderId={} outTradeNo={} transactionId={}",
+                orderId, payment.getOutTradeNo(), r.transactionId());
+        return true;
+    }
+
     @Transactional
     public Map<String, Object> mockPay(Long userId, Long orderId) {
         if (!app.mockPay()) {

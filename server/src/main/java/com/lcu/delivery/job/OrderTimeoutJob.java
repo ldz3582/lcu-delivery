@@ -66,6 +66,11 @@ public class OrderTimeoutJob {
         for (Order order : list) {
             // 逐单 try/catch：任何一单失败都不能影响同批次其余订单。
             try {
+                // ⚠️ 关单前必须先问微信真实状态：异步回调可能丢失（本项目实测回调根本没到达），
+                // 用户其实已经付过款却被当「未支付」关掉，等于吞钱。
+                if (paidButNotRecorded(order)) {
+                    continue;
+                }
                 orderService.restoreStock(order.getId());
                 orderService.updateStatus(order, OrderStatus.CANCELED, "超时未支付，自动关闭", 4, null);
                 paymentMapper.update(null, Wrappers.<Payment>lambdaUpdate()
@@ -77,6 +82,26 @@ public class OrderTimeoutJob {
             } catch (Exception e) {
                 log.warn("订单 {} 超时关闭失败，留待下次扫描：{}", order.getId(), e.getMessage());
             }
+        }
+    }
+
+    /**
+     * 关单前核对微信：用户是不是其实已经付过款了？
+     *
+     * <p>返回 true 表示「确认为已支付，应跳过关单」。对账查询本身出错时也返回 true——
+     * 宁可让一笔未支付订单多停留几分钟（下轮再试），也绝不能把已付款的订单关掉。
+     */
+    private boolean paidButNotRecorded(Order order) {
+        try {
+            if (payService.reconcileOrder(order.getId())) {
+                log.info("订单 {} 经主动对账确认已支付，跳过超时关闭", order.getOrderNo());
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            log.warn("订单 {} 关单前对账失败，本轮跳过以免误关已支付订单：{}",
+                    order.getOrderNo(), e.getMessage());
+            return true;
         }
     }
 

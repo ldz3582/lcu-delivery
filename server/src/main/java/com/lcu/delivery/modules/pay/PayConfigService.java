@@ -41,6 +41,9 @@ public class PayConfigService {
     static final String G_V3KEY = "wxpay.api_v3_key_enc";
     static final String G_PRIKEY = "wxpay.private_key_enc";
     static final String G_NOTIFY = "wxpay.notify_url";
+    /** 微信支付公钥（新版商户无平台证书时必须配置） */
+    static final String G_PUBKEY = "wxpay.public_key_pem";
+    static final String G_PUBKEYID = "wxpay.public_key_id";
 
     private static final String GROUP = "pay";
 
@@ -65,6 +68,8 @@ public class PayConfigService {
         upsertIfAbsent(G_V3KEY, "", "secret", "APIv3 密钥（32 字节，加密存储）");
         upsertIfAbsent(G_PRIKEY, "", "secret", "商户 API 私钥 apiclient_key.pem 内容（加密存储）");
         upsertIfAbsent(G_NOTIFY, "", "string", "支付回调地址，必须 https");
+        upsertIfAbsent(G_PUBKEY, "", "string", "微信支付公钥 PEM（新版商户无平台证书时必填，用于验签）");
+        upsertIfAbsent(G_PUBKEYID, "", "string", "微信支付公钥 ID，形如 PUB_KEY_ID_xxx");
     }
 
     // ---------------------------------------------------------------- 读
@@ -88,6 +93,7 @@ public class PayConfigService {
                     p == null ? null : p.apiV3Key(),
                     envPrivateKeyContent(),
                     p == null ? null : p.notifyUrl(),
+                    null, null,
                     "env");
         }
 
@@ -101,6 +107,8 @@ public class PayConfigService {
                 firstNonBlank(decryptOrNull(str(G_V3KEY)), p == null ? null : p.apiV3Key()),
                 firstNonBlank(decryptOrNull(str(G_PRIKEY)), envPrivateKeyContent()),
                 firstNonBlank(str(G_NOTIFY), p == null ? null : p.notifyUrl()),
+                str(G_PUBKEY),
+                str(G_PUBKEYID),
                 fromDb ? "db" : "env");
     }
 
@@ -120,6 +128,9 @@ public class PayConfigService {
         m.put("privateKeySet", !blank(s.privateKeyPem()));
         m.put("privateKeyMask", blank(s.privateKeyPem()) ? "" : "****（已配置，" + s.privateKeyPem().length() + " 字符）");
         m.put("notifyUrl", s.notifyUrl());
+        m.put("publicKeySet", !blank(s.publicKeyPem()));
+        m.put("publicKeyId", s.publicKeyId());
+        m.put("publicKeyMode", s.usePublicKeyMode());
         m.put("missing", s.missing());
         m.put("ready", s.mock() || s.missing().isEmpty());
         m.put("updatedAt", str("wxpay.updated_at"));
@@ -136,7 +147,9 @@ public class PayConfigService {
             String serialNo,
             String apiV3Key,
             String privateKeyPem,
-            String notifyUrl
+            String notifyUrl,
+            String publicKeyPem,
+            String publicKeyId
     ) {
     }
 
@@ -160,6 +173,9 @@ public class PayConfigService {
         if (!blank(req.privateKeyPem()) && !req.privateKeyPem().contains("PRIVATE KEY")) {
             throw new BizException(ErrorCode.PARAM, "私钥格式不对，应包含 -----BEGIN PRIVATE KEY-----");
         }
+        if (!blank(req.publicKeyPem()) && !req.publicKeyPem().contains("PUBLIC KEY")) {
+            throw new BizException(ErrorCode.PARAM, "微信支付公钥格式不对，应包含 -----BEGIN PUBLIC KEY-----");
+        }
 
         upsert(G_MODE, mode, "string", operatorId);
         upsert(G_APPID, nz(req.appId()), "string", operatorId);
@@ -172,6 +188,13 @@ public class PayConfigService {
         }
         if (!blank(req.privateKeyPem())) {
             upsert(G_PRIKEY, crypto.encrypt(req.privateKeyPem().trim()), "secret", operatorId);
+        }
+        // 公钥本身不是密钥，明文存；留空 = 不修改（与敏感字段的使用习惯保持一致）
+        if (req.publicKeyPem() != null) {
+            upsert(G_PUBKEY, req.publicKeyPem().trim(), "string", operatorId);
+        }
+        if (req.publicKeyId() != null) {
+            upsert(G_PUBKEYID, req.publicKeyId().trim(), "string", operatorId);
         }
         upsert("wxpay.updated_at", LocalDateTime.now().toString(), "string", operatorId);
 

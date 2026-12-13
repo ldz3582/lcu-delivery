@@ -189,6 +189,14 @@ public class AdminService {
                 .set(Shop::getAuditStatus, status)
                 .set(Shop::getRejectReason, reject)
                 .set(Shop::getUpdatedAt, LocalDateTime.now()));
+
+        // 审核通过后把店主升级为商家角色。
+        // 不更新的话他还是 USER，登录后只会进用户端，商家端永远进不去
+        // （生产环境已关闭 mock 切换身份，没有别的入口）。
+        if (pass && shop.getOwnerUserId() != null) {
+            jdbc.update("UPDATE `user` SET role='MERCHANT', updated_at=NOW() "
+                    + "WHERE id=? AND role='USER'", shop.getOwnerUserId());
+        }
     }
 
     public PageResult<Map<String, Object>> riders(Integer auditStatus, int page, int size) {
@@ -235,6 +243,12 @@ public class AdminService {
                 .set(Rider::getAuditStatus, pass ? 1 : 2)
                 .set(Rider::getRejectReason, reject)
                 .set(Rider::getUpdatedAt, LocalDateTime.now()));
+
+        // 审核通过后把该用户升级为骑手角色，否则登录仍进用户端
+        if (pass && rider.getUserId() != null) {
+            jdbc.update("UPDATE `user` SET role='RIDER', updated_at=NOW() "
+                    + "WHERE id=? AND role='USER'", rider.getUserId());
+        }
     }
 
     public PageResult<Map<String, Object>> orders(Integer status, String keyword, int page, int size) {

@@ -6,31 +6,39 @@
       <view class="muted">校内点餐 · 学生骑手配送</view>
     </view>
 
-    <!-- 身份：用户 / 商家 / 骑手（管理员在 web 后台，不在这里） -->
-    <view class="tabs">
+    <!-- 身份切换只在内测/mock 环境出现；生产环境商家/骑手通过微信登录后走入驻申请 -->
+    <view v-if="mockLogin" class="tabs">
       <view
-        v-for="r in roles"
+        v-for="r in visibleRoles"
         :key="r.key"
         :class="['tab', role === r.key ? 'on' : '']"
         @click="pickRole(r.key)"
       >{{ r.label }}</view>
     </view>
 
-    <!-- 用户：学号登录 或 微信登录 -->
+    <!-- 用户：微信登录为主 -->
     <view v-if="role === 'USER'" class="card">
-      <view class="field">
-        <text class="label">学号 / 工号</text>
-        <input v-model="stuNo" placeholder="如 20211234567" maxlength="20" />
+      <!-- 学号输入框有两种用途：1) mock 环境的「学号登录」入口；2) 平台开启校内身份核验时，
+           微信登录后仍需绑定学号。第二种在**生产环境也需要**，所以不能只按 mockLogin 隐藏。 -->
+      <template v-if="mockLogin || requireIdentity">
+        <view class="field">
+          <text class="label">学号 / 工号</text>
+          <input v-model="stuNo" placeholder="如 20211234567" maxlength="20" />
+        </view>
+        <view class="hint">
+          {{ requireIdentity ? '平台已开启校内身份核验，微信登录后需绑定学号' : '输入学号即可登录，首次登录自动注册' }}
+        </view>
+
+        <!-- 「学号登录 / 注册」是内测通道，生产环境隐藏 -->
+        <template v-if="mockLogin">
+          <view class="btn" @click="doStuLogin">{{ loading ? '处理中…' : '学号登录 / 注册' }}</view>
+          <view class="divider"><text>或</text></view>
+        </template>
+      </template>
+
+      <view :class="['btn', mockLogin ? 'ghost' : '']" @click="doWxLogin">
+        {{ loading ? '处理中…' : '微信一键登录' }}
       </view>
-      <view class="hint">
-        {{ requireIdentity ? '平台已开启校内身份核验，登录即完成核验' : '输入学号即可登录，首次登录自动注册' }}
-      </view>
-
-      <view class="btn" @click="doStuLogin">{{ loading ? '处理中…' : '学号登录 / 注册' }}</view>
-
-      <view class="divider"><text>或</text></view>
-
-      <view class="btn ghost" @click="doWxLogin">微信一键登录</view>
       <view class="hint center">登录后可浏览店铺、下单与查看订单</view>
     </view>
 
@@ -73,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import {
   HOME,
@@ -86,7 +94,7 @@ import {
   startOAuthLogin,
   currentRole,
   savedOpenid,
-  logout,
+  hasLogin,
   type MockAccount,
   type Role
 } from '../../utils/auth'
@@ -105,8 +113,23 @@ const requireIdentity = ref(false)
 const accounts = ref<MockAccount[]>([])
 const picked = ref('')
 
+/**
+ * 后端是否 mock 环境（`/api/identity/config` 下发，生产为 false）。
+ * false 时：隐藏「学号登录」与「商家/骑手」标签——这些内测入口在生产环境只会
+ * 返回「当前环境未开启…」的技术错误，审核员看到会判定为「存在不可用功能」。
+ * 默认 true，保证请求失败时保持原行为，不会把可用入口误藏。
+ */
+const mockLogin = ref(true)
+
+/** 可切换的身份：生产环境只保留「用户」，商家/骑手通过微信登录后走入驻申请 */
+const visibleRoles = computed(() =>
+  mockLogin.value ? roles : roles.filter((r) => r.key === 'USER')
+)
+
 /** 切换身份时按角色拉演示账号：商家选店、骑手选人 */
 async function pickRole(r: Role) {
+  // 生产环境不允许切到商家/骑手（那需要真实入驻账号，不是这里选）
+  if (!mockLogin.value && r !== 'USER') return
   role.value = r
   picked.value = ''
   accounts.value = []
@@ -137,13 +160,17 @@ onLoad(async (q: any) => {
   if (q?.role && ['USER', 'MERCHANT', 'RIDER'].includes(q.role)) role.value = q.role
   const cur = currentRole()
   if (cur) role.value = cur
-  await pickRole(role.value)
+  // 先拿平台开关：生产环境要先把「学号登录 / 商家 / 骑手」这些内测入口藏掉
   try {
-    const cfg = await identityApi.config()
+    const cfg: any = await identityApi.config()
     requireIdentity.value = !!cfg.required
+    if (typeof cfg.mockLogin === 'boolean') mockLogin.value = cfg.mockLogin
+    console.log('[lcu-config] required=' + cfg.required + ' mockLogin=' + cfg.mockLogin)
   } catch (e) {
     requireIdentity.value = false
   }
+  if (!mockLogin.value && role.value !== 'USER') role.value = 'USER'
+  await pickRole(role.value)
 })
 
 async function doStuLogin() {
@@ -191,21 +218,33 @@ async function doWxLogin() {
   try {
     const resp = await loginByWechat()
     const r = ((resp.role || 'USER') === 'ADMIN' ? 'USER' : (resp.role || 'USER')) as Role
-    // 平台开启核验时，微信登录后仍需绑定学号
+    // ⚠️ 身份核验**绝不能阻断登录**。
+    // 项目设计是「拦截点在下单，而不是登录」（下单未核验返回 2005），
+    // 原实现在登录后强制核验、失败就 logout()，导致：
+    //   登录接口明明成功 → 因为没先填学号 → 被登出 → 弹回登录页，且现象像"登录失败"。
+    // 现在改为：只有在用户主动填了学号时才顺手核验；没填就直接进首页，
+    // 让下单时的 2005 拦截 + 「我的」页补核验兜底。
     if (requireIdentity && r === 'USER') {
       const no = stuNo.value.trim()
-      if (!no) {
-        logout()
-        uni.showToast({ title: '请先填写学号/工号', icon: 'none' })
-        return
+      if (no) {
+        try {
+          await identityApi.verify(no)
+        } catch (e: any) {
+          // 核验失败也不登出，只在控制台留痕；下单时会被后端挡下并提示
+          console.warn('[lcu-login] 身份核验未通过：' + (e?.message || ''))
+        }
       }
-      try {
-        await identityApi.verify(no)
-      } catch (e: any) {
-        logout()
-        uni.showToast({ title: e?.message || '身份核验失败', icon: 'none' })
-        return
-      }
+    }
+    // 登录成功后先自检本地登录态：接口成功但 token/角色没存住时，
+    // 直接跳到首页会被 guard 打回登录页，表现为「一直登不进去」且没有任何提示。
+    // 这里把隐形故障显形，避免再来一次黑箱排查。
+    if (!hasLogin()) {
+      uni.showModal({
+        title: '登录状态未保存',
+        content: '接口返回成功，但本地没拿到 token 或角色（role=' + r + '）。请重试；若持续出现，请把这段提示发给开发者。',
+        showCancel: false
+      })
+      return
     }
     uni.reLaunch({ url: HOME[r] || HOME.USER })
   } catch (e: any) {

@@ -36,6 +36,22 @@ public class AuthInterceptor implements HandlerInterceptor {
      *  典型：店铺详情要标记本店券「已领」，未登录也要能看，登录了就得带 userId。 */
     private static final Set<String> OPTIONAL_AUTH_PREFIXES = Set.of("/api/shops");
 
+    /**
+     * 入驻自助接口：任何已登录用户都可调用（不要求已是商家/骑手）。
+     * 否则「想入驻 → 需要商家权限 → 需要先入驻」形成死锁。
+     */
+    private static final Set<String> SELF_SERVICE_PATHS = Set.of(
+            "/api/merchant/apply", "/api/merchant/status",
+            "/api/rider/apply", "/api/rider/status");
+
+    private static boolean isSelfService(String path) {
+        String p = path;
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        return SELF_SERVICE_PATHS.contains(p);
+    }
+
     private boolean isOptionalAuthPath(String path) {
         for (String prefix : OPTIONAL_AUTH_PREFIXES) {
             // 精确等于 /api/shops，或以 /api/shops/ 开头（不能误伤 /api/shopsXxx）
@@ -77,10 +93,13 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (path.startsWith("/api/admin/") && !user.is("ADMIN")) {
             throw new BizException(ErrorCode.FORBIDDEN, "需要管理员权限");
         }
-        if (path.startsWith("/api/merchant/") && !user.is("MERCHANT")) {
+        // 入驻申请/查询状态必须对「任何已登录用户」开放：
+        // 想成为商家/骑手，前提就是先能提交申请 —— 要求「已经是商家」会形成死锁。
+        // 注意 JWT 里的角色是登录时签发的，申请后需重新登录才会变成 MERCHANT/RIDER。
+        if (path.startsWith("/api/merchant/") && !isSelfService(path) && !user.is("MERCHANT")) {
             throw new BizException(ErrorCode.FORBIDDEN, "需要商家权限");
         }
-        if (path.startsWith("/api/rider/") && !user.is("RIDER")) {
+        if (path.startsWith("/api/rider/") && !isSelfService(path) && !user.is("RIDER")) {
             throw new BizException(ErrorCode.FORBIDDEN, "需要骑手权限");
         }
         if (path.startsWith("/api/admin/") && !path.startsWith("/api/admin/login")) {
