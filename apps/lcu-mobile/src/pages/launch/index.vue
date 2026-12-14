@@ -17,7 +17,9 @@ onLoad(() => {
   if (ok && role && HOME[role]) {
     uni.reLaunch({ url: HOME[role] })
   } else {
-    uni.reLaunch({ url: '/pages/login/index' })
+    // 微信要求：不得在用户浏览功能前强制授权登录。
+    // 未登录时进首页以「游客」身份浏览，用户主动触发放购物车/订单等操作时再引导登录。
+    uni.reLaunch({ url: HOME.USER })
   }
 })
 </script>

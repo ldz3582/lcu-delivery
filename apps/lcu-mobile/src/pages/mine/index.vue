@@ -1,5 +1,15 @@
 <template>
   <view class="page">
+    <!-- 游客态：不强制登录。用户先浏览，需要个人信息时再主动授权登录 -->
+    <view v-if="!loggedIn" class="card">
+      <view class="muted">登录后可查看订单、收货地址、优惠券与收藏</view>
+      <view
+        style="margin-top:24rpx;background:#c2410c;color:#fff;border-radius:16rpx;padding:24rpx;text-align:center;font-weight:600"
+        @click="goLogin"
+      >微信一键登录</view>
+    </view>
+
+    <template v-if="loggedIn">
     <view class="head">
       <view class="avatar">{{ (nickname || '同').slice(0, 1) }}</view>
       <view class="hinfo">
@@ -138,6 +148,7 @@
     </view>
 
     <view class="logout" @click="onLogout">退出登录</view>
+    </template>
 
     <AppTabBar :role="role" />
   </view>
@@ -147,11 +158,13 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import AppTabBar from '../../components/AppTabBar.vue'
-import { ROLE_LABEL, currentRole, currentUser, guard, logout, switchTo, type Role } from '../../utils/auth'
+import { ROLE_LABEL, currentRole, currentUser, hasLogin, guard, logout, switchTo, type Role } from '../../utils/auth'
 import { api, identityApi, merchantApi, riderApi } from '../../api'
 import { hasConfiguredTemplate, requestSubscribe } from '../../utils/subscribe'
 
 const role = ref<Role>(currentRole() || 'USER')
+/** 是否已登录；false 时页面只渲染登录入口，避免「点我的就被强制登录」 */
+const loggedIn = ref(hasLogin())
 /**
  * 后端是否 mock 环境（生产为 false）。
  * false 时隐藏「切换身份」和「当前环境：本地联调」两块内测内容——
@@ -214,18 +227,29 @@ function go(url: string) {
   uni.navigateTo({ url })
 }
 
-/** 联系客服：H5/小程序都先弹窗展示电话+邮箱，确认后尝试拨号，失败给出邮箱兜底 */
+/**
+ * 联系客服。
+ * 号码必须与「用户隐私保护指引」里填写的联系方式一致，且真实可接通 ——
+ * 审核会点开这里核对，写占位号码（如 400-000-0000）属于「客服信息不实」。
+ */
+const CONTACT_PHONE = '18865278086'
+const CONTACT_HOURS = '9:00-21:00'
+
 function onContact() {
   uni.showModal({
     title: '联系客服',
-    content: '客服电话：400-000-0000\n客服邮箱：support@lcu.edu.cn\n服务时间：9:00-21:00',
+    content: `客服电话：${CONTACT_PHONE}\n服务时间：${CONTACT_HOURS}`,
     confirmText: '拨打',
     cancelText: '关闭',
     success: (r) => {
       if (!r.confirm) return
       uni.makePhoneCall({
-        phoneNumber: '4000000000',
-        fail: () => uni.showToast({ title: '当前环境不支持拨号，请通过邮箱联系', icon: 'none' })
+        phoneNumber: CONTACT_PHONE,
+        fail: () => uni.showModal({
+          title: '暂时无法拨号',
+          content: `请手动拨打客服电话：${CONTACT_PHONE}（服务时间 ${CONTACT_HOURS}）`,
+          showCancel: false
+        })
       })
     }
   })
@@ -315,10 +339,16 @@ function onLogout() {
   })
 }
 
+/** 游客点击「微信一键登录」：用户主动发起，才进登录页 */
+function goLogin() {
+  uni.navigateTo({ url: '/pages/login/index' })
+}
+
 onShow(async () => {
+  // 游客态直接展示登录入口，不强制跳转登录页
+  loggedIn.value = hasLogin()
   const r = currentRole()
-  if (!r) return
-  if (!guard(r)) return
+  if (!r || !loggedIn.value) return
   role.value = r
   const u = currentUser()
   nickname.value = u?.nickname || u?.realName || u?.username || ROLE_LABEL[r]

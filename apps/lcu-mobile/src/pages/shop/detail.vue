@@ -114,6 +114,7 @@ import { computed, reactive, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { api, couponApi, favoriteApi, type Product, type ProductSku, type ShopCoupon, type ShopDetail } from '../../api'
 import { useCartStore } from '../../stores/cart'
+import { hasLogin } from '../../utils/auth'
 
 const shop = ref<ShopDetail | null>(null)
 const cart = useCartStore()
@@ -181,6 +182,12 @@ onLoad(async (q: any) => {
 /** 收藏状态：未登录/接口异常都按「未收藏」降级，不影响浏览和加购 */
 async function loadFavorite() {
   if (!shopId) return
+  // 游客不查收藏：/api/favorites/check 需要登录，401 会被请求层判定为登录失效
+  // 并直接弹回登录页，导致「一进店就要求登录」。
+  if (!hasLogin()) {
+    favorited.value = false
+    return
+  }
   try {
     const r = await favoriteApi.check(shopId)
     favorited.value = !!r?.favorited
@@ -192,6 +199,16 @@ async function loadFavorite() {
 /** 领券：POST /api/coupons/{id}/claim；claimed 置 true 后按钮不可再点 */
 async function claim(c: ShopCoupon) {
   if (c.claimed || claimingId.value) return
+  // 领券需要身份：游客点击后再引导登录，不在进店时拦截
+  if (!hasLogin()) {
+    uni.showModal({
+      title: '需要登录',
+      content: '登录后即可领取店铺优惠券',
+      confirmText: '去登录',
+      success: (r) => { if (r.confirm) uni.navigateTo({ url: '/pages/login/index' }) }
+    })
+    return
+  }
   claimingId.value = c.id
   try {
     await couponApi.claim(c.id)
@@ -212,6 +229,16 @@ async function claim(c: ShopCoupon) {
 
 async function toggleFav() {
   if (favBusy.value || !shopId) return
+  // 收藏是身份相关操作：游客点击后再引导登录（而不是进页面就拦截）
+  if (!hasLogin()) {
+    uni.showModal({
+      title: '需要登录',
+      content: '登录后可以收藏店铺，方便下次快速找到',
+      confirmText: '去登录',
+      success: (r) => { if (r.confirm) uni.navigateTo({ url: '/pages/login/index' }) }
+    })
+    return
+  }
   favBusy.value = true
   try {
     const r = await favoriteApi.toggle(shopId)

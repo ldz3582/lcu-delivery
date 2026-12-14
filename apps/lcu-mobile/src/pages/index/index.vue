@@ -263,7 +263,10 @@ function goCoupons() {
 }
 
 onShow(async () => {
-  if (!guard('USER')) return
+  // 不强制登录：首页所有数据都来自公开接口（分类/横幅/特价/店铺），
+  // 游客可完整浏览。需要身份的操作（购物车、下单、订单、收藏）在对应页面再引导登录。
+  // 之前这里用 guard('USER')，未登录会被立刻重定向到登录页，
+  // 触发了微信「未浏览即要求授权登录」的驳回。
   if (!categories.value.length) {
     categories.value = await api.categories()
   }
