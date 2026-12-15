@@ -27,8 +27,6 @@
           @confirm="onNick"
         />
         <view class="pe-hint">
-          点头像 / 昵称可带出微信资料
-          <text class="pe-album" @click.stop="pickFromAlbum">或从相册选择</text>
           <!-- 微信「用微信昵称」不触发 input，只有 blur / form submit 拿得到真实值 -->
           <button class="pe-save" form-type="submit">保存昵称</button>
         </view>

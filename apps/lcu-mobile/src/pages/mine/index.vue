@@ -38,7 +38,6 @@
             />
             <button class="nick-sync" form-type="submit">同步</button>
           </view>
-          <view class="role">{{ roleLabel }}端 · 点头像/昵称可带出微信资料<text class="album-link" @click.stop="pickFromAlbum"> · 从相册选择</text></view>
           <!-- 新账号默认是「同学 XXXX」，明确告诉用户名字还没同步，并给一键入口 -->
           <view v-if="nickUnsynced" class="nick-tip" @click="startSyncNick">微信昵称未同步，点这里设置</view>
         </view>
