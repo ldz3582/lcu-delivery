@@ -198,7 +198,10 @@ export const api = {
   /** wx.requestPayment 成功后兜底查单，防止回调延迟导致订单停在待支付 */
   syncPay: (orderId: number) => http.post<any>('/api/pay/sync', { orderId }),
 
-  profile: () => http.get<any>('/api/user/profile')
+  profile: () => http.get<any>('/api/user/profile'),
+  /** 保存头像/昵称（微信「头像昵称填写能力」拿到后上传图片再存地址） */
+  updateProfile: (data: { nickname?: string; avatar?: string }) =>
+    http.put<void>('/api/user/profile', data)
 }
 
 /** 用户端优惠券：领券中心 + 我的券 */

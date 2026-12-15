@@ -91,6 +91,13 @@
     </view>
 
     <AppTabBar :role="'USER'" />
+
+    <LoginSheet
+      :visible="showLogin"
+      tip="登录后即可下单与查看订单"
+      @close="showLogin = false"
+      @success="onLoginOk"
+    />
   </view>
 </template>
 
@@ -99,12 +106,15 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { api, couponApi, type Address, type Bill, type MyCoupon } from '../../api'
 import { useCartStore } from '../../stores/cart'
-import { guard } from '../../utils/auth'
+import { guard, hasLogin } from '../../utils/auth'
+import LoginSheet from '../../components/LoginSheet.vue'
 import { invokePay, pickPayScene } from '../../utils/pay'
 import { requestSubscribe } from '../../utils/subscribe'
 import AppTabBar from '../../components/AppTabBar.vue'
 
 const cart = useCartStore()
+/** 游客进购物车时弹出的登录卡片 */
+const showLogin = ref(false)
 const bill = ref<Bill | null>(null)
 const address = ref<Address | null>(null)
 const remark = ref('')
@@ -346,10 +356,21 @@ async function submit() {
 }
 
 onShow(async () => {
-  if (!guard('USER')) return
+  // 游客进购物车：展示登录卡片，保留购物车内容，登录后原地继续结算
+  if (!hasLogin()) {
+    showLogin.value = true
+    return
+  }
   await loadAddress()
   refresh()
 })
+
+/** 登录成功：收起弹层并继续结算流程 */
+async function onLoginOk() {
+  showLogin.value = false
+  await loadAddress()
+  refresh()
+}
 </script>
 
 <style scoped>

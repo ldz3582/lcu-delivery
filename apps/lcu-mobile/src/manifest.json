@@ -2,8 +2,8 @@
   "name": "聊大外卖",
   "appid": "",
   "description": "聊城大学校园外卖用户端",
-  "versionName": "1.1.8",
-  "versionCode": "118",
+  "versionName": "1.1.15",
+  "versionCode": "1115",
   "transformPx": false,
   "mp-weixin": {
     "appid": "wx12401168753c16cb",

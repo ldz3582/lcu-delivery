@@ -162,6 +162,23 @@ export function auditShop(id: number, pass: boolean, reason = '') {
   return post<void>(`/admin/shops/${id}/audit`, { pass, reason })
 }
 
+/** 后台直接开通商家：绑定店主账号后自动升级其角色为 MERCHANT */
+export interface CreateShopPayload {
+  name: string
+  ownerUserId: number
+  campus?: number
+  categoryId?: number
+  contactPhone?: string
+  address?: string
+  minAmount?: number
+  deliveryFee?: number
+  commissionRate?: number
+}
+
+export function createShop(data: CreateShopPayload) {
+  return post<number>('/admin/shops', data)
+}
+
 /** 骑手列表 */
 export function getRiders(params: { auditStatus?: number | ''; page: number; size: number }) {
   return get<PageResult<Rider>>('/admin/riders', params as Record<string, unknown>)

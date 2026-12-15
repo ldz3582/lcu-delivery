@@ -60,6 +60,31 @@ export function hasLogin(): boolean {
   return !!getToken() && !!currentRole()
 }
 
+/**
+ * 把改过的头像 / 昵称同步回本地登录快照。
+ *
+ * 为什么必须有：昵称头像改完只存到了后端，而本地 `lcu_user` 还是「登录那一刻」的
+ * 旧数据（注册时自动生成的「同学 XXXX」）。凡是用 currentUser() 渲染的名字——
+ * 骑手端「骑手 XXX」、切换身份、下单页、商家端头像卡片——都会继续显示旧昵称，
+ * 用户看到的就是「名字没同步」。这里连同「切回用户端」用的快照一起改掉。
+ */
+export function syncCachedUser(patch: Partial<LoginResp>): void {
+  const clean: Partial<LoginResp> = {}
+  Object.keys(patch || {}).forEach((k) => {
+    const v = (patch as any)[k]
+    if (v !== undefined && v !== null) (clean as any)[k] = v
+  })
+  if (!Object.keys(clean).length) return
+
+  const cur = currentUser()
+  if (cur) uni.setStorageSync(USER_KEY, { ...cur, ...clean })
+
+  const prev = uni.getStorageSync(PREV_USER_KEY)
+  if (prev && prev.user) {
+    uni.setStorageSync(PREV_USER_KEY, { ...prev, user: { ...prev.user, ...clean } })
+  }
+}
+
 function persist(resp: LoginResp, role: Role) {
   setToken(resp.token)
   uni.setStorageSync(ROLE_KEY, role)
@@ -177,10 +202,13 @@ export async function finishOAuthLogin(code: string): Promise<LoginResp> {
 }
 
 export function logout() {
-  console.log('[lcu-logout] logout() 被调用，将清空登录态并回登录页')
+  console.log('[lcu-logout] logout() 被调用，将清空登录态')
   clearToken()
   uni.removeStorageSync(PREV_USER_KEY)
-  uni.reLaunch({ url: '/pages/login/index' })
+  // 退出后回首页「游客态」而不是登录页：
+  // 微信要求先让用户浏览，再由用户自己决定是否登录；
+  // 直接弹登录页会再次触发「未浏览即要求授权登录」的驳回。
+  uni.reLaunch({ url: HOME.USER })
 }
 
 /**

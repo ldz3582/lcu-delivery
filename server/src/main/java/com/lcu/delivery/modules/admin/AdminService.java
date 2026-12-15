@@ -25,6 +25,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -169,6 +170,72 @@ public class AdminService {
         } catch (Exception e) {
             return new ArrayList<>();
         }
+    }
+
+    public record CreateShopReq(String name, Long ownerUserId, Integer campus, Long categoryId,
+                                String contactPhone, String address, Integer minAmount,
+                                Integer deliveryFee, BigDecimal commissionRate) {
+    }
+
+    /**
+     * 后台直接开通商家（代替小程序里的「商家入驻」）。
+     *
+     * <p>为什么搬到后台：入驻流程放开给所有人后，任何人都能提交店铺资料，
+     * 审核成本高且容易提交垃圾数据；改成平台代为开通，
+     * 店主只需用微信登录一次小程序（生成账号），管理员在后台把他的账号绑成店主。
+     *
+     * <p>开通后会把该用户角色升级为 MERCHANT —— 注意 JWT 里的角色是登录时签发的，
+     * 店主需要重新进入小程序（或重新登录）才会切换到商家端。
+     */
+    @Transactional
+    public Long createShop(CreateShopReq req) {
+        if (req.name() == null || req.name().isBlank()) {
+            throw new BizException(ErrorCode.PARAM, "店铺名称不能为空");
+        }
+        if (req.ownerUserId() == null) {
+            throw new BizException(ErrorCode.PARAM, "请指定店主账号");
+        }
+        Integer exists = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM `user` WHERE id = ?", Integer.class, req.ownerUserId());
+        if (exists == null || exists == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND,
+                    "店主账号不存在，请让店主先用微信登录一次小程序后再绑定");
+        }
+        Long owned = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM shop WHERE owner_user_id = ? AND deleted_at IS NULL",
+                Long.class, req.ownerUserId());
+        if (owned != null && owned > 0) {
+            throw new BizException(ErrorCode.PARAM, "该账号已经绑定过店铺");
+        }
+
+        Shop shop = new Shop();
+        shop.setOwnerUserId(req.ownerUserId());
+        shop.setName(req.name().trim());
+        shop.setCampus(req.campus() == null ? 1 : req.campus());
+        shop.setCategoryId(req.categoryId());
+        shop.setContactPhone(req.contactPhone());
+        shop.setAddress(req.address());
+        shop.setMinAmount(req.minAmount() == null ? 0 : req.minAmount());
+        shop.setDeliveryFee(req.deliveryFee() == null ? 0 : req.deliveryFee());
+        shop.setPackFee(0);
+        shop.setCommissionRate(req.commissionRate() == null
+                ? new BigDecimal("0.03") : req.commissionRate());
+        shop.setScore(new BigDecimal("5.00"));
+        shop.setMonthSales(0);
+        shop.setRejectCount(0);
+        // 后台开通即视为审核通过；营业状态默认休息，由店主自己开店
+        shop.setAuditStatus(1);
+        shop.setBizStatus(0);
+        shop.setPushEnabled(1);
+        shop.setDeliveryRangeMeters(3000);
+        shop.setSettleStatus(0);
+        shop.setCreatedAt(LocalDateTime.now());
+        shop.setUpdatedAt(LocalDateTime.now());
+        shopMapper.insert(shop);
+
+        jdbc.update("UPDATE `user` SET role='MERCHANT', updated_at=NOW() WHERE id=? AND role='USER'",
+                req.ownerUserId());
+        return shop.getId();
     }
 
     @Transactional

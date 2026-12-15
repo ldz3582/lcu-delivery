@@ -1,5 +1,8 @@
 <template>
   <view class="page">
+    <!-- 骑手身份：头像昵称与用户端共用同一账号数据 -->
+    <ProfileEditor />
+
     <view class="card head">
       <view class="avatar">骑</view>
       <view>
@@ -59,6 +62,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { riderApi, ensureRiderApproved, type RiderProfile } from '../../api'
 import { guard, logout } from '../../utils/auth'
 import AppTabBar from '../../components/AppTabBar.vue'
+import ProfileEditor from '../../components/ProfileEditor.vue'
 
 const profile = ref<RiderProfile | null>(null)
 const auditText = computed(() => ['待审核', '已通过', '已驳回'][profile.value?.auditStatus ?? 0])

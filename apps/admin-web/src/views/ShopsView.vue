@@ -4,12 +4,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import {
   auditShop,
+  createShop,
   createShopPenalty,
   freezeShop,
   getShopDetail,
   getShopProducts,
   getShopRevenue,
   getShops,
+  getUsers,
   offlineProduct,
   updateShop,
   type RevenuePeriod,
@@ -416,6 +418,91 @@ async function handleOfflineProduct(row: ShopProduct) {
 }
 
 onMounted(load)
+
+// ---------------- 新增商家（小程序端不再提供入驻入口） ----------------
+
+const createVisible = ref(false)
+const creating = ref(false)
+const ownerChecking = ref(false)
+const ownerName = ref('')
+
+const createForm = reactive({
+  name: '',
+  ownerUserId: undefined as number | undefined,
+  campus: 1,
+  contactPhone: '',
+  address: '',
+  minAmount: 0,
+  deliveryFee: 0,
+  commissionRate: 3
+})
+
+function openCreate() {
+  createVisible.value = true
+  ownerName.value = ''
+  createForm.name = ''
+  createForm.ownerUserId = undefined
+  createForm.campus = 1
+  createForm.contactPhone = ''
+  createForm.address = ''
+  createForm.minAmount = 0
+  createForm.deliveryFee = 0
+  createForm.commissionRate = 3
+}
+
+/** 核对店主账号是否存在，避免开出一个没人能登录的空店铺 */
+async function checkOwner() {
+  if (!createForm.ownerUserId) {
+    ElMessage.warning('请先填写店主用户 ID')
+    return
+  }
+  ownerChecking.value = true
+  ownerName.value = ''
+  try {
+    const res = await getUsers({ keyword: String(createForm.ownerUserId), page: 1, size: 20 })
+    const hit = (res.list || []).find((u: any) => String(u.id) === String(createForm.ownerUserId))
+    if (!hit) {
+      ElMessage.warning('未找到该用户，请到「用户管理」确认 ID')
+      return
+    }
+    ownerName.value = `${hit.nickname || '未命名'}（${hit.role || 'USER'}）`
+  } catch {
+    // 错误提示由拦截器统一处理
+  } finally {
+    ownerChecking.value = false
+  }
+}
+
+async function submitCreate() {
+  if (!createForm.name.trim()) {
+    ElMessage.warning('请填写店铺名称')
+    return
+  }
+  if (!createForm.ownerUserId) {
+    ElMessage.warning('请填写店主用户 ID')
+    return
+  }
+  creating.value = true
+  try {
+    await createShop({
+      name: createForm.name.trim(),
+      ownerUserId: createForm.ownerUserId,
+      campus: createForm.campus,
+      contactPhone: createForm.contactPhone || undefined,
+      address: createForm.address || undefined,
+      minAmount: createForm.minAmount ?? 0,
+      deliveryFee: createForm.deliveryFee ?? 0,
+      commissionRate: (createForm.commissionRate ?? 3) / 100
+    })
+    ElMessage.success('商家已开通，店主重新进入小程序即进入商家端')
+    createVisible.value = false
+    await load()
+  } catch {
+    // 错误提示由拦截器统一处理
+  } finally {
+    creating.value = false
+  }
+}
 </script>
 
 <template>
@@ -423,7 +510,10 @@ onMounted(load)
     <div class="page-card">
       <div class="page-title">
         <h2>商家审核</h2>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
+        <div class="title-actions">
+          <el-button type="primary" @click="openCreate">新增商家</el-button>
+          <el-button :icon="Refresh" @click="load">刷新</el-button>
+        </div>
       </div>
 
       <div class="toolbar">
@@ -978,10 +1068,59 @@ onMounted(load)
         <el-button @click="productsVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <!-- 新增商家：代替小程序端的「商家入驻」 -->
+    <el-dialog v-model="createVisible" title="新增商家" width="580px">
+      <el-form label-width="128px">
+        <el-form-item label="店铺名称" required>
+          <el-input v-model="createForm.name" placeholder="如 大肥鱼食堂" />
+        </el-form-item>
+        <el-form-item label="店主用户 ID" required>
+          <div style="display: flex; gap: 8px; width: 100%">
+            <el-input
+              v-model.number="createForm.ownerUserId"
+              placeholder="在「用户管理」里查到的 ID"
+              style="flex: 1"
+            />
+            <el-button :loading="ownerChecking" @click="checkOwner">核对</el-button>
+          </div>
+          <div v-if="ownerName" class="muted">已匹配账号：{{ ownerName }}</div>
+          <div v-else class="muted">
+            店主需先用微信登录一次小程序生成账号，否则这里查不到
+          </div>
+        </el-form-item>
+        <el-form-item label="校区">
+          <el-select v-model="createForm.campus" style="width: 100%">
+            <el-option label="东校区" :value="1" />
+            <el-option label="西校区" :value="2" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="联系电话">
+          <el-input v-model="createForm.contactPhone" />
+        </el-form-item>
+        <el-form-item label="店铺地址">
+          <el-input v-model="createForm.address" />
+        </el-form-item>
+        <el-form-item label="起送价（分）">
+          <el-input v-model.number="createForm.minAmount" type="number" />
+        </el-form-item>
+        <el-form-item label="配送费（分）">
+          <el-input v-model.number="createForm.deliveryFee" type="number" />
+        </el-form-item>
+        <el-form-item label="佣金比例（%）">
+          <el-input v-model.number="createForm.commissionRate" type="number" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">开通商家</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.title-actions { display: flex; gap: 8px; align-items: center; }
 .shop-name {
   font-size: 13px;
   margin-bottom: 4px;

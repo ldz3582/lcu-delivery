@@ -106,6 +106,13 @@
         <view v-if="!(skuProduct.skus || []).length" class="muted empty-sku">该商品暂未配置规格</view>
       </view>
     </view>
+
+    <LoginSheet
+      :visible="showLogin"
+      :tip="loginTip"
+      @close="showLogin = false"
+      @success="onLoginOk"
+    />
   </view>
 </template>
 
@@ -115,11 +122,20 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { api, couponApi, favoriteApi, type Product, type ProductSku, type ShopCoupon, type ShopDetail } from '../../api'
 import { useCartStore } from '../../stores/cart'
 import { hasLogin } from '../../utils/auth'
+import LoginSheet from '../../components/LoginSheet.vue'
 
 const shop = ref<ShopDetail | null>(null)
 const cart = useCartStore()
 const favorited = ref(false)
 const favBusy = ref(false)
+/** 登录弹层（游客点收藏/领券时弹出，不跳独立登录页） */
+const showLogin = ref(false)
+const loginTip = ref('登录后即可收藏店铺')
+
+function onLoginOk() {
+  showLogin.value = false
+  loadFavorite()
+}
 /** 本店可领券；shop.coupons 为空时模板整块隐藏 */
 const coupons = computed(() => shop.value?.coupons || [])
 const claimingId = ref(0)
@@ -199,14 +215,10 @@ async function loadFavorite() {
 /** 领券：POST /api/coupons/{id}/claim；claimed 置 true 后按钮不可再点 */
 async function claim(c: ShopCoupon) {
   if (c.claimed || claimingId.value) return
-  // 领券需要身份：游客点击后再引导登录，不在进店时拦截
+  // 领券需要身份：游客点击后弹出登录卡片
   if (!hasLogin()) {
-    uni.showModal({
-      title: '需要登录',
-      content: '登录后即可领取店铺优惠券',
-      confirmText: '去登录',
-      success: (r) => { if (r.confirm) uni.navigateTo({ url: '/pages/login/index' }) }
-    })
+    loginTip.value = '登录后即可领取店铺优惠券'
+    showLogin.value = true
     return
   }
   claimingId.value = c.id
@@ -229,14 +241,10 @@ async function claim(c: ShopCoupon) {
 
 async function toggleFav() {
   if (favBusy.value || !shopId) return
-  // 收藏是身份相关操作：游客点击后再引导登录（而不是进页面就拦截）
+  // 收藏是身份相关操作：游客点击后弹出登录卡片（而不是进店就拦截）
   if (!hasLogin()) {
-    uni.showModal({
-      title: '需要登录',
-      content: '登录后可以收藏店铺，方便下次快速找到',
-      confirmText: '去登录',
-      success: (r) => { if (r.confirm) uni.navigateTo({ url: '/pages/login/index' }) }
-    })
+    loginTip.value = '登录后即可收藏店铺，方便下次快速找到'
+    showLogin.value = true
     return
   }
   favBusy.value = true

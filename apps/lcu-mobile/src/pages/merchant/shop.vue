@@ -1,5 +1,8 @@
 <template>
   <view class="page">
+    <!-- 店主身份：头像昵称与用户端共用同一账号数据 -->
+    <ProfileEditor />
+
     <view class="card">
       <view class="title">{{ shop?.name }}</view>
       <view class="muted mt8">审核状态：{{ auditText }}</view>
@@ -59,6 +62,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { merchantApi, ensureMerchantApproved, type MerchantShop } from '../../api'
 import { guard } from '../../utils/auth'
 import AppTabBar from '../../components/AppTabBar.vue'
+import ProfileEditor from '../../components/ProfileEditor.vue'
 
 const shop = ref<MerchantShop | null>(null)
 const form = reactive<any>({

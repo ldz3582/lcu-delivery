@@ -52,6 +52,12 @@ public class AdminController {
     public record AuditReq(boolean pass, String reason) {
     }
 
+    /** 后台直接开通商家（小程序端不再提供「商家入驻」入口） */
+    @PostMapping("/shops")
+    public Result<Long> createShop(@RequestBody AdminService.CreateShopReq req) {
+        return Result.ok(adminService.createShop(req));
+    }
+
     @PostMapping("/shops/{id}/audit")
     public Result<Void> auditShop(@PathVariable Long id, @RequestBody AuditReq req) {
         adminService.auditShop(id, req.pass(), req.reason());

@@ -10,12 +10,47 @@
     </view>
 
     <template v-if="loggedIn">
-    <view class="head">
-      <view class="avatar">{{ (nickname || '同').slice(0, 1) }}</view>
-      <view class="hinfo">
-        <view class="nick">{{ nickname }}</view>
-        <view class="role">{{ roleLabel }}端</view>
+    <!--
+      昵称必须用 form 包住：
+      微信「用微信昵称」是系统直接填进输入框，不会触发 input 事件，
+      页面上的 nickname 变量仍是旧值，只有 blur / form submit 才拿得到真实输入值。
+      所以除了失焦自动保存，再给一个「同步」提交按钮兜底，保证一定存得下来。
+    -->
+    <form @submit="onNickSubmit">
+      <view class="head">
+        <!-- 微信「头像昵称填写能力」：点头像选微信头像，点昵称可直接带出微信昵称 -->
+        <button class="avatar avatar-btn" open-type="chooseAvatar" @chooseavatar="onChooseAvatar">
+          <image v-if="avatarUrl" :src="avatarUrl" class="avatar-img" mode="aspectFill" />
+          <text v-else>{{ (nickname || '同').slice(0, 1) }}</text>
+        </button>
+        <view class="hinfo">
+          <view class="nickrow">
+            <input
+              class="nick nick-input"
+              type="nickname"
+              name="nickname"
+              :value="nickname"
+              :focus="nickFocus"
+              placeholder="点击设置昵称"
+              maxlength="20"
+              @blur="onNickBlur"
+              @confirm="onNickBlur"
+            />
+            <button class="nick-sync" form-type="submit">同步</button>
+          </view>
+          <view class="role">{{ roleLabel }}端 · 点头像/昵称可带出微信资料<text class="album-link" @click.stop="pickFromAlbum"> · 从相册选择</text></view>
+          <!-- 新账号默认是「同学 XXXX」，明确告诉用户名字还没同步，并给一键入口 -->
+          <view v-if="nickUnsynced" class="nick-tip" @click="startSyncNick">微信昵称未同步，点这里设置</view>
+        </view>
       </view>
+    </form>
+
+    <!-- 未设置头像时给出明确引导：用户主动点一次即可获取微信头像 -->
+    <view v-if="!avatarUrl" class="card setup">
+      <view class="setup-title">完善资料</view>
+      <view class="muted">点击下方按钮，使用你的微信头像与昵称</view>
+      <button class="setup-cta" open-type="chooseAvatar" @chooseavatar="onChooseAvatar">获取微信头像</button>
+      <view class="setup-album" @click="pickFromAlbum">或从相册选择</view>
     </view>
 
     <view v-if="role === 'USER'" class="card menu">
@@ -52,14 +87,7 @@
         </view>
         <text class="arrow">›</text>
       </view>
-      <!-- 入驻入口：任何用户都能申请，审核通过后自动升级为商家/骑手 -->
-      <view class="item" @click="go('/pages/merchant/apply')">
-        <view>
-          <view>商家入驻</view>
-          <view class="muted">提交店铺资料，审核通过后进入商家端</view>
-        </view>
-        <text class="arrow">›</text>
-      </view>
+      <!-- 商家入驻已改到后台管理端开通，小程序不再提供入口 -->
       <view class="item" @click="go('/pages/rider/apply')">
         <view>
           <view>骑手入驻</view>
@@ -151,6 +179,13 @@
     </template>
 
     <AppTabBar :role="role" />
+
+    <LoginSheet
+      :visible="showLogin"
+      tip="登录后即可查看订单、收货地址与优惠券"
+      @close="showLogin = false"
+      @success="onLoginOk"
+    />
   </view>
 </template>
 
@@ -158,13 +193,16 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import AppTabBar from '../../components/AppTabBar.vue'
-import { ROLE_LABEL, currentRole, currentUser, hasLogin, guard, logout, switchTo, type Role } from '../../utils/auth'
-import { api, identityApi, merchantApi, riderApi } from '../../api'
+import LoginSheet from '../../components/LoginSheet.vue'
+import { ROLE_LABEL, currentRole, currentUser, hasLogin, guard, logout, switchTo, syncCachedUser, type Role } from '../../utils/auth'
+import { api, identityApi, merchantApi, riderApi, uploadImage } from '../../api'
 import { hasConfiguredTemplate, requestSubscribe } from '../../utils/subscribe'
 
 const role = ref<Role>(currentRole() || 'USER')
 /** 是否已登录；false 时页面只渲染登录入口，避免「点我的就被强制登录」 */
 const loggedIn = ref(hasLogin())
+/** 登录弹层显隐 */
+const showLogin = ref(false)
 /**
  * 后端是否 mock 环境（生产为 false）。
  * false 时隐藏「切换身份」和「当前环境：本地联调」两块内测内容——
@@ -181,6 +219,10 @@ const identityVisible = ref(false)
 
 const roleLabel = computed(() => ROLE_LABEL[role.value] || '用户')
 const accountName = ref('')
+/** 点击「微信昵称未同步」时把焦点打到昵称框，微信才会弹出「用微信昵称」 */
+const nickFocus = ref(false)
+/** 还是注册时自动生成的「同学 XXXX」，说明没同步过微信昵称 */
+const nickUnsynced = computed(() => /^同学\d{3,4}$/.test(nickname.value.trim()))
 
 /** 商家显示当前店铺名，骑手显示昵称，方便确认「我现在是哪个账号」 */
 async function loadAccount() {
@@ -339,12 +381,138 @@ function onLogout() {
   })
 }
 
-/** 游客点击「微信一键登录」：用户主动发起，才进登录页 */
+/** 游客点击「微信一键登录」：弹出底部登录卡片（不跳独立登录页） */
 function goLogin() {
-  uni.navigateTo({ url: '/pages/login/index' })
+  showLogin.value = true
+}
+
+/** 登录成功：收起弹层并刷新页面数据 */
+function onLoginOk() {
+  showLogin.value = false
+  refresh()
+}
+
+// ---------------- 头像 / 昵称同步 ----------------
+// 微信自 2022 起废弃了 getUserProfile（返回匿名数据），官方推荐用「头像昵称填写能力」：
+//   <button open-type="chooseAvatar">  选微信头像
+//   <input type="nickname">            键盘上方直接带出微信昵称
+// 两者都是用户明确授权的动作，符合隐私规范。
+
+const avatarUrl = ref('')
+
+/** 降级：部分基础库上 open-type="chooseAvatar" 不生效，用相册兜底 */
+function pickFromAlbum() {
+  uni.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    success: async (res: any) => {
+      const path = (res.tempFilePaths || [])[0]
+      if (!path) return
+      uni.showLoading({ title: '上传中…', mask: true })
+      try {
+        const up: any = await uploadImage(path)
+        await applyAvatar(up?.url || '')
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || '头像更新失败', icon: 'none' })
+      } finally {
+        uni.hideLoading()
+      }
+    }
+  })
+}
+
+/** 选完微信头像：先上传到服务器拿永久地址，再保存 */
+async function onChooseAvatar(e: any) {
+  const tempPath = e?.detail?.avatarUrl
+  if (!tempPath) return
+  uni.showLoading({ title: '上传中…', mask: true })
+  try {
+    const up: any = await uploadImage(tempPath)
+    await applyAvatar(up?.url || '')
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '头像更新失败', icon: 'none' })
+  } finally {
+    uni.hideLoading()
+  }
+}
+
+/** 头像先本地生效再落库，失败回滚，避免「看着换好了其实没存上」 */
+async function applyAvatar(url: string) {
+  if (!url) return
+  const prev = avatarUrl.value
+  avatarUrl.value = url
+  if (await saveProfile({ avatar: url })) {
+    uni.showToast({ title: '头像已更新', icon: 'success' })
+  } else {
+    avatarUrl.value = prev
+  }
+}
+
+/** 点「微信昵称未同步」：聚焦昵称框，微信会弹出「用微信昵称」快捷填入 */
+function startSyncNick() {
+  nickFocus.value = true
+}
+
+/** 昵称输入框失焦/确认：值有变化才保存。微信快捷填入不触发 input，但 blur 的 value 是真实输入值 */
+async function onNickBlur(e: any) {
+  nickFocus.value = false
+  const v = String(e?.detail?.value ?? '').trim()
+  if (!v || v === nickname.value) return
+  await saveNickname(v)
+}
+
+/**
+ * 点「同步」提交表单：从 e.detail.value.nickname 取输入框的当前值。
+ * 这是微信官方推荐取昵称的方式——即使快捷填入没触发 input / blur，
+ * 表单提交拿到的也一定是用户刚选好的昵称。
+ */
+async function onNickSubmit(e: any) {
+  nickFocus.value = false
+  const v = String(e?.detail?.value?.nickname ?? '').trim()
+  if (!v) {
+    uni.showToast({ title: '请先点昵称，选择微信昵称', icon: 'none' })
+    return
+  }
+  if (v === nickname.value) {
+    uni.showToast({ title: '昵称没有变化', icon: 'none' })
+    return
+  }
+  await saveNickname(v)
+}
+
+/** 保存昵称：先更新界面，成功后写回本地登录快照，失败回滚 */
+async function saveNickname(v: string) {
+  const prev = nickname.value
+  nickname.value = v
+  if (await saveProfile({ nickname: v })) {
+    uni.showToast({ title: '昵称已同步', icon: 'success' })
+  } else {
+    nickname.value = prev
+  }
+}
+
+/**
+ * 保存资料。并发保存（例如选头像的同时改昵称）不能互相丢弃：
+ * 之前用一个 saving 开关直接 return，后发的昵称请求会被静默吞掉，
+ * 表现就是「头像同步了，名字没同步」。PUT 只带本次改的字段，互不覆盖。
+ */
+async function saveProfile(patch: { nickname?: string; avatar?: string }): Promise<boolean> {
+  try {
+    await api.updateProfile(patch)
+    // 关键：把新资料写回本地登录快照，否则其它页面仍显示登录时的默认昵称
+    syncCachedUser(patch)
+    return true
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '保存失败', icon: 'none' })
+    return false
+  }
 }
 
 onShow(async () => {
+  await refresh()
+})
+
+async function refresh() {
   // 游客态直接展示登录入口，不强制跳转登录页
   loggedIn.value = hasLogin()
   const r = currentRole()
@@ -352,17 +520,19 @@ onShow(async () => {
   role.value = r
   const u = currentUser()
   nickname.value = u?.nickname || u?.realName || u?.username || ROLE_LABEL[r]
+  avatarUrl.value = u?.avatar || ''
+  // 先同步服务端资料，再渲染账号信息：否则骑手端会显示本地缓存里的旧昵称
+  try {
+    const p = await api.profile()
+    if (p?.nickname) nickname.value = p.nickname
+    if (p?.avatar) avatarUrl.value = p.avatar
+    syncCachedUser({ nickname: p?.nickname, avatar: p?.avatar })
+  } catch (e) {
+    // 忽略：沿用本地缓存
+  }
   await loadAccount()
   await loadIdentity()
-  if (r === 'USER') {
-    try {
-      const p = await api.profile()
-      if (p?.nickname) nickname.value = p.nickname
-    } catch (e) {
-      // 忽略
-    }
-  }
-})
+}
 </script>
 
 <style scoped>
@@ -377,13 +547,46 @@ onShow(async () => {
   display: flex; align-items: center; justify-content: center;
   font-size: 42rpx; font-weight: 700;
 }
+/* 微信头像选择按钮：清掉 button 默认样式，让它看起来就是一个圆形头像 */
+.avatar-btn {
+  margin: 0; padding: 0; line-height: 1;
+  border: none; background: #fdf2ea; overflow: hidden;
+}
+.avatar-btn::after { border: none; }
+.avatar-img { width: 104rpx; height: 104rpx; border-radius: 50%; }
+.nickrow { display: flex; align-items: center; gap: 16rpx; }
+.nick-input {
+  font-size: 34rpx; font-weight: 600; color: #1a1d21;
+  height: 44rpx; min-height: 44rpx; line-height: 44rpx;
+}
+/* 表单提交按钮：清掉 button 默认样式，做成一个「同步」文字按钮 */
+.nick-sync {
+  margin: 0; padding: 0 18rpx; line-height: 1;
+  height: 44rpx; min-height: 44rpx;
+  display: flex; align-items: center;
+  border: none; border-radius: 22rpx;
+  background: #fdf2ea; color: #c2410c;
+  font-size: 24rpx; font-weight: 600;
+}
+.nick-sync::after { border: none; }
+.nick-tip { margin-top: 8rpx; font-size: 22rpx; color: #c2410c; }
 .hinfo { flex: 1; }
 .nick { font-size: 34rpx; font-weight: 600; }
 .role {
   display: inline-block; margin-top: 8rpx;
   background: #fdf2ea; color: #c2410c;
-  font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx;
+  font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx;}
+.album-link { color: #3b7cf6; }
+/* 未设置头像时的资料引导 */
+.setup { text-align: center; padding: 32rpx 28rpx; }
+.setup-title { font-size: 32rpx; font-weight: 700; margin-bottom: 8rpx; }
+.setup-cta {
+  margin-top: 24rpx; height: 84rpx; line-height: 84rpx;
+  border-radius: 14rpx; background: #07c160; color: #fff;
+  font-size: 30rpx; font-weight: 600;
 }
+.setup-cta::after { border: none; }
+.setup-album { margin-top: 18rpx; font-size: 24rpx; color: #3b7cf6; }
 .menu .item {
   display: flex; justify-content: space-between; align-items: center;
   padding: 26rpx 4rpx; border-bottom: 1rpx solid #f2f3f5;
