@@ -65,6 +65,17 @@
         <view class="muted tip">申请即冻结，平台审核通过即打款；驳回自动退回余额。</view>
       </view>
 
+      <!-- 提现规则：审核要求在小程序内清晰展示 -->
+      <view class="card rules">
+        <view class="sec">提现规则</view>
+        <view class="rule">· 可提现额度：当前可提现余额，单笔最低 {{ yuan(wallet?.minWithdraw) }} 元</view>
+        <view class="rule">· 每日提现次数：每日最多 1 次</view>
+        <view class="rule">· 提现时间：7×24 小时可提交申请</view>
+        <view class="rule">· 到账时间：平台审核通过后 1～3 个工作日内打款至微信零钱</view>
+        <view class="rule">· 提现手续费：0 元（免手续费）</view>
+        <view class="rule">· 审核未通过时，冻结金额原路退回可提现余额</view>
+      </view>
+
       <view class="card">
         <view class="between"><text class="sec">提现记录</text></view>
         <view v-for="w in withdrawals" :key="w.id" class="row-item">
@@ -465,4 +476,7 @@ onShow(async () => {
 .penalty-type { font-size: 28rpx; font-weight: 600; color: #1a1d21; }
 .penalty-amount { color: #b91c1c; font-weight: 700; font-size: 30rpx; }
 .remark { font-size: 24rpx; color: #4b5563; background: #f7f8fa; border-radius: 12rpx; padding: 14rpx; }
+
+.rules { padding: 24rpx 28rpx; }
+.rules .rule { font-size: 24rpx; color: #6b7280; line-height: 1.8; margin-top: 6rpx; }
 </style>

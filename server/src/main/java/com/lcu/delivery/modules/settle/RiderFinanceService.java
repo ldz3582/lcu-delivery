@@ -184,6 +184,14 @@ public class RiderFinanceService {
         if (w == null || w.getBalance() == null || w.getBalance() < amount) {
             throw new BizException(ErrorCode.PARAM, "可提现余额不足");
         }
+        // 每日提现次数限制（与小程序「提现规则」展示保持一致）
+        int dailyLimit = config.getInt("settle.withdraw_daily_limit", 1);
+        Integer todayCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM withdraw WHERE owner_type = ? AND owner_id = ? AND applied_at >= CURDATE()",
+                Integer.class, OWNER_RIDER, rider.getId());
+        if (todayCount != null && todayCount >= dailyLimit) {
+            throw new BizException(ErrorCode.PARAM, "今日提现次数已用完（每日最多 " + dailyLimit + " 次）");
+        }
         int rows = jdbc.update("UPDATE wallet SET balance = balance - ?, frozen = frozen + ?, "
                         + "version = version + 1, updated_at = ? WHERE id = ? AND balance >= ?",
                 amount, amount, LocalDateTime.now(), w.getId(), amount);
