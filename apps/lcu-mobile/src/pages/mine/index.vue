@@ -125,13 +125,7 @@
         </view>
         <text class="arrow">›</text>
       </view>
-      <view v-if="role === 'MERCHANT'" class="item" @click="go('/pages/merchant/finance')">
-        <view>
-          <view>资金与提现</view>
-          <view class="muted">余额、对账单、提现记录</view>
-        </view>
-        <text class="arrow">›</text>
-      </view>
+      <!-- 资金与提现入口已按需求隐藏（页面本身保留，需要时可恢复此入口） -->
     </view>
 
     <!-- 需求：后台开关控制，默认隐藏；仅 identityApi.config().required === true 时展示 -->
