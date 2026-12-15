@@ -102,9 +102,17 @@ public class AdminService {
         StringBuilder where = new StringBuilder(" WHERE u.deleted_at IS NULL");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
-            where.append(" AND (u.nickname LIKE ? OR u.openid LIKE ?)");
-            args.add("%" + keyword.trim() + "%");
-            args.add("%" + keyword.trim() + "%");
+            String k = keyword.trim();
+            where.append(" AND (u.nickname LIKE ? OR u.openid LIKE ?");
+            args.add("%" + k + "%");
+            args.add("%" + k + "%");
+            // 纯数字时同时按用户 ID 精确匹配：
+            // 「新增商家」里填的是店主用户 ID，只按昵称/openid 模糊查是找不到的。
+            if (k.matches("\\d+")) {
+                where.append(" OR u.id = ?");
+                args.add(Long.parseLong(k));
+            }
+            where.append(")");
         }
         long total = jdbc.queryForObject("SELECT COUNT(*) FROM `user` u" + where, Long.class, args.toArray());
 
